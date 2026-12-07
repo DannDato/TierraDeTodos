@@ -8,6 +8,7 @@ export const verifyAccessCode = async (user, deviceHash, codigo, req, res) => {
             where: {
                 user: user.id,
                 device_hash: deviceHash,
+                is_used: 'UNUSED',
                 expires_at: { [Op.gt]: new Date() }
             }
         });
@@ -31,21 +32,22 @@ export const verifyAccessCode = async (user, deviceHash, codigo, req, res) => {
             });
             return {type: "error", message: "Código incorrecto o expirado"};
         }
-        // Marcar código como usado
-        accessCode.is_used = 'USED';
-        accessCode.verified_at = new Date();
-        accessCode.ip_address = req.ip;
-        await accessCode.save();
-        
-        // Autorizar dispositivo
-        const userDevice = await models.UserDevices.findOne({
-            where: {
-                user: user.id,
-                device_hash: deviceHash
-            }
-        });
-        userDevice.authorized = "AUTHORIZED";
-        await userDevice.save();
+        const [consumed] = await models.AccessCodes.update(
+            { is_used: 'USED', codigo: 0, verified_at: new Date(), ip_address: req.ip },
+            { where: {
+                id: accessCode.id,
+                code: accessCode.code,
+                is_used: 'UNUSED',
+                expires_at: { [Op.gt]: new Date() }
+            } }
+        );
+        if (consumed !== 1) return { type: "error", message: "Código incorrecto o expirado" };
+
+        const [authorized] = await models.UserDevices.update(
+            { authorized: 'AUTHORIZED' },
+            { where: { user: user.id, device_hash: deviceHash, authorized: 'PENDING' } }
+        );
+        if (authorized !== 1) return { type: "error", message: "El dispositivo ya no está pendiente de autorización." };
         await req.logAction({
             accion: "Verificación de dispositivo exitosa",
             apartado: "VerifyAccess",

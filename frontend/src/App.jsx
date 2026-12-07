@@ -1,11 +1,12 @@
 import { useEffect } from "react";
-import { Routes, Route, useLocation } from "react-router-dom";
+import { Navigate, Routes, Route, useLocation } from "react-router-dom";
 import React from "react"
 
 // Páginas de home
 import Home from "./pages/home/Home"
 // Páginas de autenticación
 import Login from "./pages/auth/Login"
+import LauncherAuth, { launcherRequestKey } from "./pages/auth/LauncherAuth.jsx";
 import Register from "./pages/auth/Register"
 import Profile from "./pages/user/Profile";
 import Progress from "./pages/user/Progress";
@@ -83,6 +84,7 @@ const App = function App() {
         <Route path="/" element={<Home />} />
 
         <Route path="/login" element={<Login />} />
+        <Route path="/launcher-auth" element={<LauncherAuth />} />
         <Route path="/register" element={<Register />} />
         <Route path="/verifyAccess" element={<VerifyAccess />} />
         <Route path="/complete-registration" element={<CompleteGoogleRegistration />} />
@@ -93,7 +95,7 @@ const App = function App() {
         <Route element={<DashboardLayout />}>
           <Route path="/profile" element={<Profile />} />
           <Route path="/progress" element={<Progress />} />
-          <Route path="/start" element={<Start />} />
+          <Route path="/start" element={sessionStorage.getItem(launcherRequestKey) ? <Navigate to="/launcher-auth" replace /> : <Start />} />
           <Route path="/tickets" element={<Tickets />} />
           <Route path="/players" element={<Players />} />
           <Route path="/news" element={<News />} />

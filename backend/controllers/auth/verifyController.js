@@ -3,14 +3,14 @@ import { models } from '../../models/index.js';
 import { Op } from 'sequelize';
 import generateDeviceHash from '../../utils/generateDeviceHash.js';
 import { verifyAccessCode } from '../../helpers/verifyCodes.js';
-import { sendAccessCodeEmail } from '../../helpers/createCodes.js';
+import { generateAccessCode, sendAccessCodeEmail } from '../../helpers/createCodes.js';
 import { CreateSession } from '../../helpers/CreateSession.js';
 
 class VerifyController {
   verifyAccess = async (req, res) => {
-    const { codigo, usuario } = req.body;
+    const { codigo, usuario } = req.body ?? {};
     try {
-        if (!codigo || !usuario) {
+        if (typeof codigo !== "string" || !/^\d{6}$/.test(codigo) || typeof usuario !== "string" || !usuario.trim()) {
             await req.logAction({
                 accion: "Verificación de dispositivo fallida - datos incompletos",
                 apartado: "VerifyAccess",
@@ -108,10 +108,10 @@ class VerifyController {
   };
 
   resendAccessCode = async (req, res) => {
-    const { usuario } = req.body;
+    const { usuario } = req.body ?? {};
 
     try {
-        if (!usuario) {
+        if (typeof usuario !== "string" || !usuario.trim()) {
             return res.status(400).json({ message: 'Usuario requerido' });
         }
 
@@ -161,12 +161,26 @@ class VerifyController {
             return res.status(404).json({ message: 'No hay un código activo para reenviar. Vuelve a iniciar sesión.' });
         }
 
-        const emailSent = await sendAccessCodeEmail({
-            user,
-            code: String(activeCode.codigo),
-            req,
-            apartado: 'VerifyAccess'
-        });
+        const validityMs = 10 * 60 * 1000;
+        const resendDelayMs = 60 * 1000;
+        const now = Date.now();
+        if (activeCode.expires_at.getTime() > now + validityMs - resendDelayMs) {
+            return res.status(429).json({ message: 'Espera un minuto antes de solicitar otro código.' });
+        }
+
+        const { code, hash } = await generateAccessCode();
+        const [rotated] = await models.AccessCodes.update(
+            { code: hash, codigo: 0, expires_at: new Date(now + validityMs) },
+            { where: {
+                id: activeCode.id,
+                code: activeCode.code,
+                is_used: 'UNUSED',
+                expires_at: { [Op.gt]: new Date() }
+            } }
+        );
+        if (rotated !== 1) return res.status(409).json({ message: 'El código cambió. Solicita otro si lo necesitas.' });
+
+        const emailSent = await sendAccessCodeEmail({ user, code, req, apartado: 'VerifyAccess' });
 
         if (!emailSent) {
             return res.status(500).json({ message: 'No se pudo reenviar el código' });

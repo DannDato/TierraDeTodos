@@ -18,6 +18,8 @@ export default defineConfig(({ mode, command }) => {
       tailwindcss(),
     ],
     server: {
+      port: Number(env.VITE_WEB_PORT || 5173),
+      strictPort: true,
       allowedHosts: ["tdt.dannprod.com"],
       proxy: {
         '/api': {

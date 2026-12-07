@@ -36,7 +36,7 @@ function Footer({ socialLinks, showSections = true }) {
               Tierra de <span className="text-[var(--tertiary-color)]">Todos 3</span>
             </h2>
             <p className="text-sm md:text-base font-light text-gray-400 max-w-sm">
-              El servidor de Minecraft donde la aventura, la creatividad y la comunidad se unen.
+              El mejor servidor de Minecraft con la mejor comunidad.
             </p>
             {showSections && <ul className="mt-6 space-y-2 text-sm font-medium text-gray-300 flex flex-row  gap-4 ">
               <li><a href="/">Inicio</a></li>
@@ -57,14 +57,14 @@ function Footer({ socialLinks, showSections = true }) {
                 Únete a Discord
               </Button>}
             <p className="text-xs sm:text-sm text-gray-400 max-w-sm">
-              Únete a nuestro Discord para estar al tanto de los sneak peeks antes del lanzamiento.
+              Únete a nuestro Discord para estar al tanto de todo!.
             </p>
           </div>
 
         </div>
         <div className="border-t border-white/10 pt-8 flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="text-xs md:text-sm font-light text-gray-500 text-center md:text-left">
-            © {new Date().getFullYear()} Tierra de Todos 3. Todos los derechos reservados.
+            © {new Date().getFullYear()} Tierra de Todos. Todos los derechos reservados.
           </p>
 
           <p className="text-xs md:text-sm font-light text-gray-500 flex items-center gap-1.5 justify-center">

@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import bcrypt from "bcrypt";
 import nodemailer from "nodemailer";
 import {models} from "../models/index.js";
@@ -10,7 +11,7 @@ const __dirname = path.dirname(__filename);
 
 export const sendAccessCodeEmail = async ({ user, code, req, apartado = "VerifyAccess" }) => {
     try {
-        if (process.env.NODE_ENV === 'development') {
+        if (process.env.NODE_ENV === 'development' && process.env.SEND_MAIL !== 'true' && process.env.TDT_DEBUG_AUTH_CODES === 'true') {
             console.log("======================================");
             console.log(`Usuario: ${user.email}`);
             console.log(`Nuevo dispositivo detectado`);
@@ -73,14 +74,14 @@ export const sendAccessCodeEmail = async ({ user, code, req, apartado = "VerifyA
 };
 
 
+export async function generateAccessCode() {
+    const code = String(randomInt(100000, 1000000));
+    return { code, hash: await bcrypt.hash(code, 10) };
+}
+
 export const createAccessCode = async (user, deviceHash, req, res) => {
     try {
-        const generateNumber = () => {
-            return Math.floor(100000 + Math.random() * 900000).toString();
-        };
-
-        const code = generateNumber();
-        const codeCrypted = await bcrypt.hash(code, 10);
+        const { code, hash: codeCrypted } = await generateAccessCode();
         const expiration = new Date();
         expiration.setMinutes(expiration.getMinutes() + 10); // expira en 10 minutos
 
@@ -94,7 +95,7 @@ export const createAccessCode = async (user, deviceHash, req, res) => {
         if (checkExistingCodes) {await checkExistingCodes.destroy();}
 
         await models.AccessCodes.create({
-            codigo: parseInt(code),
+            codigo: 0, // Columna heredada obligatoria. El código real solo se guarda como hash.
             user: user.id,
             device_hash: deviceHash,
             code: codeCrypted,

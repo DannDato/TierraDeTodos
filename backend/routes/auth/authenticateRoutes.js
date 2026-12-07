@@ -9,9 +9,13 @@ import { ctrlGoogleAuth } from "../../controllers/auth/googleAuthController.js";
 import { ctrlTwitchAuth } from "../../controllers/auth/twitchAuthController.js";
 import { ctrlDiscordAuth } from "../../controllers/auth/discordAuthController.js";
 
+import { ctrlLauncherAuth } from "../../controllers/auth/launcherAuthController.js";
+
 const router = express.Router();
 
 router.post("/login", ctrlAuthenticate.authenticate);
+router.post("/launcher/authorize", verifyToken, ctrlLauncherAuth.authorize);
+router.post("/launcher/exchange", ctrlLauncherAuth.exchange);
 router.post("/register", ctrlRegister.register);
 router.post("/verify-code", ctrlVerify.verifyAccess);
 router.post("/resend-verify-code", ctrlVerify.resendAccessCode);

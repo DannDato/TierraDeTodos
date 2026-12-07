@@ -39,7 +39,6 @@ export const verifyToken = async (req, res, next) => {
         apartado: 'AuthMiddleware',
         userId: req.user?.id,
         username: req.user?.username,
-        valor: `Token: ${token}`,
         type: 'error'
       });
       return res.status(401).json({ message: "Sesión inválida o revocada" });
@@ -55,13 +54,12 @@ export const verifyToken = async (req, res, next) => {
 
     next();
 
-  } catch (error) {
+  } catch {
     req.logAction({
-      accion: `Error de autenticación: ${error.message}`,
+      accion: 'Error al verificar la sesión',
       apartado: 'AuthMiddleware',
       userId: req.user?.id,
       username: req.user?.username,
-      valor: `Token: ${token}`,
       type: 'error'
     });
     return res.status(401).json({ message: "Sesión inválida o fallida" });
