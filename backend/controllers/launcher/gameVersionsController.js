@@ -1,8 +1,7 @@
-import { Op } from 'sequelize';
 import { models } from '../../models/index.js';
 import { gameProfiles } from '../../models/gameVersions.model.js';
 
-function getModpackUrl(key) {
+export function getModpackUrl(key) {
   const base = process.env.R2_PUBLIC_URL;
   if (!base || !URL.canParse(base)) return null;
 
@@ -24,7 +23,7 @@ export async function getGameVersion(req, res) {
   }
 
   const release = await models.GameVersions.findOne({
-    where: { profile, published_at: { [Op.lte]: new Date() } },
+    where: { profile, published: true },
     order: [['published_at', 'DESC'], ['id', 'DESC']],
   });
 
@@ -35,6 +34,7 @@ export async function getGameVersion(req, res) {
     version: release.version,
     manifestId: release.manifest_id,
     publishedAt: release.published_at,
+    serverAddress: release.server_address ?? null,
     game: {
       version: release.game_version,
       url: release.game_url,

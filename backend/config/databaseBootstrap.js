@@ -1,3 +1,6 @@
+import { DataTypes } from 'sequelize';
+import { up as migrateGameVersionsPublication } from '../migrations/20261208_add_game_versions_published.js';
+import { up as migrateGameVersionsServerAddress } from '../migrations/20261208_add_game_versions_server_address.js';
 import { db, loadModels, models } from '../models/index.js';
 import { FK_DEFINITIONS, SEED_ORDER } from './databaseBootstrapConfig.js';
 
@@ -77,6 +80,9 @@ export async function initializeDatabase() {
     try {
         await loadModels();
         await db.authenticate();
+        await models.GameVersions.sync();
+        await migrateGameVersionsPublication(db.getQueryInterface(), DataTypes);
+        await migrateGameVersionsServerAddress(db.getQueryInterface(), DataTypes);
         const environment = String(process.env.NODE_ENV || '').trim().toLowerCase();
         if (environment !== 'production') {
             const syncOptions = environment === 'developmentHard'

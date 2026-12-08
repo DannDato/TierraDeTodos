@@ -37,6 +37,8 @@ export default (sequelize, DataTypes) => sequelize.define('GameVersions', {
   loader: { type: DataTypes.STRING(24), allowNull: true, validate: { notEmpty: true } },
   loader_version: { type: DataTypes.STRING(48), allowNull: true, validate: { notEmpty: true } },
   java_major: { type: DataTypes.SMALLINT.UNSIGNED, allowNull: false, validate: { isInt: true, min: 1 } },
+  server_address: { type: DataTypes.STRING(255), allowNull: true },
+  published: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   published_at: { type: DataTypes.DATE, allowNull: true },
 }, {
   tableName: 'game_versions',

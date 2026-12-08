@@ -23,6 +23,7 @@ import CommunitiesManagerView from "../../components/admin/gestion/CommunitiesMa
 import SystemPreferencesView from "../../components/admin/gestion/SystemPreferencesView";
 import MenuManagerView from "../../components/admin/gestion/MenuManagerView";
 import AchievementsManagerView from "../../components/admin/gestion/AchievementsManagerView";
+import GameVersionsManagerView from "../../components/admin/gestion/GameVersionsManagerView";
 import LoadingOverlay from "../../components/shared/LoadingOverlay";
 import api from "../../api/axios";
 
@@ -72,6 +73,7 @@ function Gestion() {
     setSidebarOpen(false);
   };
 
+  const canManageGameVersions = permissions.includes("system_information.gest");
   const canManageCommands = permissions.includes("Commands.manage") || permissions.includes("commands.manage");
   const canAdminCommunities = permissions.includes("Communities.admin");
 
@@ -79,6 +81,7 @@ function Gestion() {
     {
       title: "Base",
       items: [
+        ...(canManageGameVersions ? [{ id: "gameVersions", label: "Versiones del juego", icon: <Database size={18} /> }] : []),
         { id: "editions", label: "Control de ediciones", icon: <ShieldCheck size={18} /> },
         { id: "achievements", label: "Insignias y Logros", icon: <Award size={18} /> },
         { id: "ticketCatalogs", label: "Catálogos de Tickets", icon: <Database size={18} /> },
@@ -210,6 +213,7 @@ function Gestion() {
             {/* ÁREA DE CONTENIDO DINÁMICO */}
             <div className="flex-1 bg-black/10 border border-white/10 rounded-[2rem] flex flex-col relative min-w-0">
             <div className="p-8">
+              {activeSection === "gameVersions" && canManageGameVersions && <GameVersionsManagerView />}
               {activeSection === "editions" && <EditionsManagerView />}
                 {activeSection === "achievements" && <AchievementsManagerView />}
                 {activeSection === "ticketCatalogs" && <TicketCatalogManagerView />}
