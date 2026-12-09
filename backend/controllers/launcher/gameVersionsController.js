@@ -1,7 +1,8 @@
 import { models } from '../../models/index.js';
 import { gameProfiles } from '../../models/gameVersions.model.js';
 
-export function getModpackUrl(key) {
+export function getR2PublicUrl(key) {
+  if (!key) return null;
   const base = process.env.R2_PUBLIC_URL;
   if (!base || !URL.canParse(base)) return null;
 
@@ -35,6 +36,7 @@ export async function getGameVersion(req, res) {
     manifestId: release.manifest_id,
     publishedAt: release.published_at,
     serverAddress: release.server_address ?? null,
+    backgroundUrl: getR2PublicUrl(release.background_object_key),
     game: {
       version: release.game_version,
       url: release.game_url,
@@ -44,7 +46,7 @@ export async function getGameVersion(req, res) {
     },
     modpack: {
       objectKey: release.modpack_object_key,
-      url: getModpackUrl(release.modpack_object_key),
+      url: getR2PublicUrl(release.modpack_object_key),
       sizeBytes: Number(release.modpack_size_bytes),
     },
   });
