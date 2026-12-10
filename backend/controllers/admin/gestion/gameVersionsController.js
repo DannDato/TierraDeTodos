@@ -1,4 +1,8 @@
-import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { open, unlink } from 'node:fs/promises';
+import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Op, UniqueConstraintError } from 'sequelize';
 import { models } from '../../../models/index.js';
 import { gameProfiles } from '../../../models/gameVersions.model.js';
@@ -21,15 +25,25 @@ function getObjectKey(input, extension) {
   }
 }
 
-async function getObjectSize(key) {
-  const client = new S3Client({
+const assetPrefix = 'tdt-system/gameVersions/';
+export const backgroundUploadLimit = 8 * 1024 ** 2;
+const r2UploadLimit = (5 * 1024 - 5) * 1024 ** 2;
+const forgeInstallerName = /^forge-(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)-installer\.jar$/;
+
+function createR2Client() {
+  return new S3Client({
     region: 'auto',
+    requestChecksumCalculation: 'WHEN_REQUIRED',
     endpoint: process.env.R2_ENDPOINT,
     credentials: {
       accessKeyId: process.env.R2_ACCESS_KEY,
       secretAccessKey: process.env.R2_SECRET_KEY,
     },
   });
+}
+
+async function getObjectSize(key) {
+  const client = createR2Client();
   try {
     const { ContentLength } = await client.send(new HeadObjectCommand({
       Bucket: process.env.R2_BUCKET, Key: key,
@@ -38,6 +52,149 @@ async function getObjectSize(key) {
     return ContentLength;
   } finally {
     client.destroy();
+  }
+}
+
+export async function listReleaseAssets(_req, res) {
+  res.set('Cache-Control', 'private, no-store');
+  const client = createR2Client();
+  const latest = new Map();
+  const abortSignal = AbortSignal.timeout(10_000);
+  try {
+    let token;
+    do {
+      const page = await client.send(new ListObjectsV2Command({
+        Bucket: process.env.R2_BUCKET, Prefix: assetPrefix, ContinuationToken: token,
+      }), { abortSignal });
+      for (const { Key, LastModified, Size } of page.Contents ?? []) {
+        if (!Key || !LastModified || !Size) continue;
+        const [folder, name, ...rest] = Key.slice(assetPrefix.length).split('/');
+        const filename = name ?? folder;
+        if (rest.length) continue;
+        let slot;
+        if (/\.zip$/i.test(filename)) {
+          if (name && !gameProfiles.includes(folder)) continue;
+          slot = name ? folder : 'sharedZip';
+        } else if (/\.(png|jpe?g)$/i.test(filename) && Size <= backgroundUploadLimit) {
+          if (name && folder !== 'backgrounds') continue;
+          slot = 'background';
+        } else {
+          continue;
+        }
+        const url = getR2PublicUrl(Key);
+        if (!url) continue;
+        const current = latest.get(slot);
+        if (!current || LastModified > current.date || (+LastModified === +current.date && url > current.url)) {
+          latest.set(slot, { url, date: LastModified });
+        }
+      }
+      token = page.NextContinuationToken;
+    } while (token);
+    return res.json(Object.fromEntries([...latest].map(([slot, { url }]) => [slot, url])));
+  } catch (error) {
+    console.error('No se pudieron consultar los archivos de versiones en R2:', error.message);
+    return res.status(502).json({ message: 'No se pudieron consultar los archivos recientes de R2.' });
+  } finally {
+    client.destroy();
+  }
+}
+
+export async function signModpackUpload(req, res) {
+  const { profile } = req.params;
+  const { size } = req.body ?? {};
+  if (!gameProfiles.includes(profile)) {
+    return res.status(400).json({ message: 'Perfil de instalación inválido.' });
+  }
+  if (!Number.isSafeInteger(size) || size < 22 || size > r2UploadLimit) {
+    return res.status(400).json({ message: 'Selecciona un ZIP de hasta 5115 MiB.' });
+  }
+
+  const key = assetPrefix + profile + '/' + randomUUID() + '.zip';
+  return signReleaseUpload(res, key, size, 'application/zip');
+}
+
+export async function signForgeUpload(req, res) {
+  const { name, size } = req.body ?? {};
+  if (typeof name !== 'string' || name.length > 255 || !forgeInstallerName.test(name) || name.trim() !== name) {
+    return res.status(400).json({ message: 'Selecciona el JAR de Forge con su nombre original: forge-<Minecraft>-<Forge>-installer.jar.' });
+  }
+  if (!Number.isSafeInteger(size) || size < 22 || size > r2UploadLimit) {
+    return res.status(400).json({ message: 'El tamaño del instalador de Forge es inválido.' });
+  }
+
+  const key = assetPrefix + 'forge/' + randomUUID() + '/' + name;
+  return signReleaseUpload(res, key, size, 'application/java-archive');
+}
+
+async function signReleaseUpload(res, key, size, contentType) {
+  res.set('Cache-Control', 'private, no-store');
+  const client = createR2Client();
+  try {
+    const url = getR2PublicUrl(key);
+    if (!url) throw new Error('Falta configurar la URL pública de R2.');
+    const uploadUrl = await getSignedUrl(client, new PutObjectCommand({
+      Bucket: process.env.R2_BUCKET,
+      Key: key,
+      ContentType: contentType,
+      ContentLength: size,
+      IfNoneMatch: '*',
+    }), {
+      expiresIn: 3_600,
+      signableHeaders: new Set(['content-type', 'content-length', 'if-none-match']),
+    });
+    return res.json({ url, uploadUrl, contentType });
+  } catch (error) {
+    console.error('No se pudo autorizar la subida de un archivo de la versión a R2:', error.message);
+    return res.status(502).json({ message: 'No se pudo preparar la subida directa a R2.' });
+  } finally {
+    client.destroy();
+  }
+}
+
+export async function uploadReleaseBackground(req, res) {
+  const file = req.file;
+  if (!file) return res.status(400).json({ message: 'Selecciona un archivo.' });
+
+  const client = createR2Client();
+  let stream;
+  try {
+    const extension = /\.(png|jpe?g)$/i.exec(file.originalname)?.[1].toLowerCase();
+    const header = Buffer.alloc(8);
+    const handle = await open(file.path, 'r');
+    try {
+      await handle.read(header, 0, header.length, 0);
+    } finally {
+      await handle.close();
+    }
+    const validPng = extension === 'png' && header.toString('hex') === '89504e470d0a1a0a';
+    const validJpeg = (extension === 'jpg' || extension === 'jpeg') && header.readUIntBE(0, 3) === 0xffd8ff;
+    if (!validPng && !validJpeg) {
+      return res.status(422).json({ message: 'Selecciona una imagen PNG o JPG válida.' });
+    }
+    const key = assetPrefix + 'backgrounds/' + randomUUID() + '.' + extension;
+    const url = getR2PublicUrl(key);
+    if (!url) throw new Error('Falta configurar la URL pública de R2.');
+    stream = createReadStream(file.path);
+    await client.send(new PutObjectCommand({
+      Bucket: process.env.R2_BUCKET,
+      Key: key,
+      Body: stream,
+      ContentLength: file.size,
+      ContentType: validPng ? 'image/png' : 'image/jpeg',
+    }), { abortSignal: AbortSignal.timeout(180_000) });
+    return res.status(201).json({ url });
+  } catch (error) {
+    console.error('No se pudo subir el archivo de la versión a R2:', error.message);
+    return res.status(502).json({ message: 'No se pudo guardar el archivo en R2.' });
+  } finally {
+    if (stream && !stream.closed) {
+      await new Promise(resolve => {
+        stream.once('close', resolve);
+        stream.destroy();
+      });
+    }
+    client.destroy();
+    await unlink(file.path).catch(error => console.error('No se pudo eliminar el archivo temporal:', error.message));
   }
 }
 
@@ -50,7 +207,7 @@ function resolveForgeUrl(input) {
   if (typeof input !== 'string' || input.length > 2048) return null;
   const url = URL.parse(input.trim() || configured);
   if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return null;
-  const match = /^forge-(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)-installer\.jar$/.exec(url.pathname.split('/').at(-1));
+  const match = forgeInstallerName.exec(url.pathname.split('/').at(-1));
   if (!match) return null;
   const [, minecraft, forge] = match;
   const release = `${minecraft}-${forge}`;
@@ -168,7 +325,7 @@ export async function createRelease(req, res) {
 
   if (backgroundKey) {
     try {
-      if (await getObjectSize(backgroundKey) > 8 * 1024 ** 2) throw new Error('Imagen demasiado grande.');
+      if (await getObjectSize(backgroundKey) > backgroundUploadLimit) throw new Error('Imagen demasiado grande.');
     } catch {
       return res.status(422).json({ message: 'Comprueba que el fondo está disponible en R2 y pesa como máximo 8 MB.' });
     }
