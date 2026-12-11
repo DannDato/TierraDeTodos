@@ -1,3 +1,4 @@
+import { officialModDownload } from '../../utils/officialModDownload.js';
 import { models } from '../../models/index.js';
 import { gameProfiles } from '../../models/gameVersions.model.js';
 
@@ -15,6 +16,31 @@ export function getR2PublicUrl(key) {
   return url.href;
 }
 
+export function latestGamePublication() {
+  return models.GamePublications.findOne({ order: [['createdAt', 'DESC'], ['id', 'DESC']] });
+}
+
+export function publicationBackgroundKey(publication) {
+  return publication.settings
+    ? publication.settings.backgroundObjectKey
+    : gameProfiles.map(profile => publication.profiles[profile]?.background_object_key).find(Boolean);
+}
+
+export async function getPublishedBackground(_req, res) {
+  res.set('Cache-Control', 'no-store');
+  const publication = await latestGamePublication();
+  if (publication) {
+    const background = publicationBackgroundKey(publication);
+    return res.json({ backgroundUrl: getR2PublicUrl(background) });
+  }
+  const release = await models.GameVersions.findOne({
+    attributes: ['background_object_key'],
+    where: { published: true },
+    order: [['published_at', 'DESC'], ['id', 'DESC']],
+  });
+  return res.json({ backgroundUrl: getR2PublicUrl(release?.background_object_key) });
+}
+
 export async function getGameVersion(req, res) {
   const { profile } = req.params;
   res.set('Cache-Control', 'private, no-store');
@@ -23,26 +49,38 @@ export async function getGameVersion(req, res) {
     return res.status(400).json({ message: 'Perfil inválido. Usa calidad, equilibrado o rendimiento.' });
   }
 
-  const release = await models.GameVersions.findOne({
+  const publication = await latestGamePublication();
+  if (publication && req.query.format !== '2') {
+    return res.status(426).json({ message: 'Actualiza el launcher para instalar el manifiesto común.' });
+  }
+  const release = publication?.profiles[profile] ?? await models.GameVersions.findOne({
     where: { profile, published: true },
     order: [['published_at', 'DESC'], ['id', 'DESC']],
   });
 
   if (!release) return res.status(404).json({ message: 'No hay una versión publicada para este perfil.' });
 
+  const game = publication?.settings?.forge ?? release;
   return res.json({
     profile: release.profile,
-    version: release.version,
-    manifestId: release.manifest_id,
-    publishedAt: release.published_at,
-    serverAddress: release.server_address ?? null,
-    backgroundUrl: getR2PublicUrl(release.background_object_key),
+    version: publication?.version ?? release.version,
+    manifestId: publication?.id ?? release.manifest_id,
+    publishedAt: publication?.createdAt ?? release.published_at,
+    ...(publication ? {
+      commonMods: [...publication.common_mods, ...(publication.season?.mods ?? [])].map(mod => ({
+        id: mod.id, fileName: mod.fileName, sizeBytes: mod.sizeBytes,
+        url: mod.sourceUrl ? officialModDownload(mod.sourceUrl) : getR2PublicUrl(mod.objectKey),
+      })),
+      visualId: release.manifest_id,
+    } : {}),
+    serverAddress: publication?.settings?.serverAddress ?? release.server_address ?? null,
+    backgroundUrl: getR2PublicUrl(publication?.settings ? publicationBackgroundKey(publication) : release.background_object_key),
     game: {
-      version: release.game_version,
-      url: release.game_url,
-      sizeBytes: Number(release.game_size_bytes),
-      javaMajor: release.java_major,
-      loader: release.loader ? { name: release.loader, version: release.loader_version } : null,
+      version: game.game_version,
+      url: game.game_url,
+      sizeBytes: Number(game.game_size_bytes),
+      javaMajor: game.java_major,
+      loader: game.loader ? { name: game.loader, version: game.loader_version } : null,
     },
     modpack: {
       objectKey: release.modpack_object_key,

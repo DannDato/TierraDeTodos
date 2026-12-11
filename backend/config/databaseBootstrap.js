@@ -2,6 +2,10 @@ import { DataTypes } from 'sequelize';
 import { up as migrateGameVersionsPublication } from '../migrations/20261208_add_game_versions_published.js';
 import { up as migrateGameVersionsServerAddress } from '../migrations/20261208_add_game_versions_server_address.js';
 import { up as migrateGameVersionsBackground } from '../migrations/20261209_add_game_versions_background.js';
+import { up as migrateGameModDescription } from '../migrations/20261211_add_game_mod_description.js';
+import { up as migrateGameModSource } from '../migrations/20261211_add_game_mod_source_url.js';
+import { up as migrateGamePublicationSeason } from '../migrations/20261211_add_game_publication_season.js';
+import { up as migrateGamePublicationSettings } from '../migrations/20261211_add_game_publication_settings.js';
 import { db, loadModels, models } from '../models/index.js';
 import { FK_DEFINITIONS, SEED_ORDER } from './databaseBootstrapConfig.js';
 
@@ -82,6 +86,12 @@ export async function initializeDatabase() {
         await loadModels();
         await db.authenticate();
         await models.GameVersions.sync();
+        await models.GameMods.sync();
+        await migrateGameModDescription(db.getQueryInterface(), DataTypes);
+        await migrateGameModSource(db.getQueryInterface(), DataTypes);
+        await models.GamePublications.sync();
+        await migrateGamePublicationSeason(db.getQueryInterface(), DataTypes);
+        await migrateGamePublicationSettings(db.getQueryInterface(), DataTypes);
         await migrateGameVersionsPublication(db.getQueryInterface(), DataTypes);
         await migrateGameVersionsServerAddress(db.getQueryInterface(), DataTypes);
         await migrateGameVersionsBackground(db.getQueryInterface(), DataTypes);

@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import Button from '../../elements/Button';
+import LauncherAuthLayout from './LauncherAuthLayout';
 import api from '../../api/axios';
 
 export const launcherRequestKey = 'tdtLauncherAuth';
@@ -17,6 +19,7 @@ function readRequest(search) {
 
 export default function LauncherAuth() {
   const { search } = useLocation();
+  const navigate = useNavigate();
   const query = search || sessionStorage.getItem(launcherRequestKey) || '';
   const request = readRequest(query);
   const signedIn = Boolean(localStorage.getItem('token'));
@@ -44,25 +47,28 @@ export default function LauncherAuth() {
   }
 
   return (
-    <main className="min-h-screen grid place-items-center p-6 bg-black">
-      <section className="w-full max-w-md rounded-3xl bg-[var(--white-color)] p-8 text-black shadow-xl">
-        <h1 className="mb-4 text-2xl font-bold">Continuar en TierraDeTodos Launcher</h1>
-        {!request ? <p>Abre una solicitud nueva desde el launcher.</p> : returnUrl ? (
-          <a href={returnUrl} className="font-bold underline">Volver al launcher</a>
-        ) : signedIn ? (
-          <>
-            <p className="mb-4">Confirma el acceso si acabas de abrir esta página desde tu launcher.</p>
-            <button type="button" disabled={busy} onClick={approve} className="rounded-xl bg-[var(--secondary-color)] px-5 py-3 font-bold text-white">
-              {busy ? 'Autorizando…' : 'Autorizar launcher'}
-            </button>
-          </>
-        ) : (
-          <Link to="/login" onClick={() => sessionStorage.setItem(launcherRequestKey, query)} className="font-bold underline">
-            Iniciar sesión en TierraDeTodos
-          </Link>
-        )}
-        {error && <p className="mt-4 font-semibold text-red-800" role="alert">{error}</p>}
-      </section>
-    </main>
+    <LauncherAuthLayout title="Autorizar el launcher">
+      {!request ? <p>Abre una solicitud nueva desde el launcher.</p> : returnUrl ? (
+        <Button href={returnUrl} fullWidth>Volver al launcher</Button>
+      ) : signedIn ? (
+        <>
+          <p>Autoriza a TierraDeTodos Launcher a usar tu cuenta si abriste esta página desde la aplicación.</p>
+          <Button fullWidth disabled={busy} onClick={approve} className="disabled:scale-100 disabled:opacity-60">
+            {busy ? 'Autorizando…' : 'Autorizar launcher'}
+          </Button>
+        </>
+      ) : (
+        <>
+          <p>Inicia sesión con tu cuenta de TierraDeTodos para continuar en el launcher.</p>
+          <Button fullWidth onClick={() => {
+            sessionStorage.setItem(launcherRequestKey, query);
+            navigate('/login');
+          }}>
+            Iniciar sesión
+          </Button>
+        </>
+      )}
+      {error && <p className="text-sm font-semibold text-red-800" role="alert">{error}</p>}
+    </LauncherAuthLayout>
   );
 }

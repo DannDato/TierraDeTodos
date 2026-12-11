@@ -12,7 +12,7 @@ import { normalizeMinecraftServerAddress } from '../../../utils/minecraftServerA
 const defaultForge = 'https://descargas.dannprod.com/tdt-system/gameVersions/forge-1.21.1-52.1.20-installer.jar';
 const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 
-function getObjectKey(input, extension) {
+export function getObjectKey(input, extension) {
   const base = process.env.R2_PUBLIC_URL?.replace(/\/+$/, '');
   if (typeof input !== 'string' || input.length > 2048 || !base) return null;
   try {
@@ -30,7 +30,7 @@ export const backgroundUploadLimit = 8 * 1024 ** 2;
 const r2UploadLimit = (5 * 1024 - 5) * 1024 ** 2;
 const forgeInstallerName = /^forge-(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)-installer\.jar$/;
 
-function createR2Client() {
+export function createR2Client() {
   return new S3Client({
     region: 'auto',
     requestChecksumCalculation: 'WHEN_REQUIRED',
@@ -42,7 +42,7 @@ function createR2Client() {
   });
 }
 
-async function getObjectSize(key) {
+export async function getObjectSize(key) {
   const client = createR2Client();
   try {
     const { ContentLength } = await client.send(new HeadObjectCommand({
@@ -202,7 +202,7 @@ function getDefaultForgeUrl() {
   return process.env.LAUNCHER_FORGE_URL || defaultForge;
 }
 
-function resolveForgeUrl(input) {
+export function resolveForgeUrl(input) {
   const configured = getDefaultForgeUrl();
   if (typeof input !== 'string' || input.length > 2048) return null;
   const url = URL.parse(input.trim() || configured);
@@ -218,7 +218,7 @@ function resolveForgeUrl(input) {
   return { url, minecraft, forge };
 }
 
-async function getForge({ url, minecraft, forge }) {
+export async function getForge({ url, minecraft, forge }) {
   const response = await fetch(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(8_000) });
   const size = Number(response.headers.get('content-length'));
   if (!response.ok || !Number.isSafeInteger(size) || size < 1) throw new Error('Tamaño de Forge inválido');

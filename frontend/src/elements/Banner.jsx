@@ -1,23 +1,29 @@
+import useBackgroundImage from "./useBackgroundImage";
+
 function Banner({
-  // backgroundImage = "/img/pollos.jpg",
-  backgroundImage = "/img/bannergif.webp",
+  backgroundImage,
   overlayColor = "rgba(32, 32, 32, 0.6)",
   blur = "10px",
   children,
   className = "",
   ...props
 }) {
+  const { image, handleError } = useBackgroundImage({
+    backgroundImage,
+    fallback: "/img/banner2.webp",
+  });
+
   return (
     <section id="inicio" className={`relative h-[600px] md:h-[800px] lg:h-[1000px] overflow-hidden ${className}`} {...props}>
-      {/* Imagen de fondo */}
-      <div
-        className="fixed top-0 left-0 w-full h-full bg-cover bg-center scale-110 pointer-events-none"
-        style={{
-          backgroundImage: `url(${backgroundImage})`,
-          filter: `blur(${blur})`,
-          zIndex: 0,
-        }}
-      ></div>
+      <img
+        className="pointer-events-none fixed inset-0 z-0 h-full w-full scale-110 object-cover object-center"
+        src={image}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        style={{ filter: "blur(" + blur + ")" }}
+        onError={handleError}
+      />
 
       {/* Overlay */}
       <div

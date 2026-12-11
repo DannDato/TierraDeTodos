@@ -1,30 +1,27 @@
-
+import useBackgroundImage from "./useBackgroundImage";
 import mapaImage from "../img/mapa.png";
 
 function Background({
-  // backgroundImage = "/img/banner2.gif",
-  // backgroundImage = "/img/pollos.jpg",
-  // backgroundImage = "/img/banner2.webp",
-  backgroundImage = mapaImage,
-  // backgroundImage = "/img/banner.webp",
-  // backgroundImage = "/img/bannergif.webp",
+  backgroundImage,
   overlayColor = "rgba(39, 37, 35, 0.51)",
   blur = "20px",
   children,
   className = "",
   ...props
 }) {
+  const { image, handleError } = useBackgroundImage({ backgroundImage, fallback: mapaImage });
+
   return (
     <section id="inicio" className={`relative ${className}`} {...props}>
-      {/* Imagen de fondo */}
-      <div
-        className="fixed inset-0 z-0 bg-cover bg-center scale-110"
-        style={{
-          backgroundImage: `url(${backgroundImage})`,
-          filter: `blur(${blur})`,
-          zIndex: 0,
-        }}
-      ></div>
+      <img
+        className="pointer-events-none fixed inset-0 z-0 h-full w-full scale-110 object-cover object-center"
+        src={image}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        style={{ filter: "blur(" + blur + ")" }}
+        onError={handleError}
+      />
 
       {/* Overlay */}
       <div

@@ -7,6 +7,7 @@ import Home from "./pages/home/Home"
 // Páginas de autenticación
 import Login from "./pages/auth/Login"
 import LauncherAuth, { launcherRequestKey } from "./pages/auth/LauncherAuth.jsx";
+import LauncherAuthResult from "./pages/auth/LauncherAuthResult.jsx";
 import Register from "./pages/auth/Register"
 import Profile from "./pages/user/Profile";
 import Progress from "./pages/user/Progress";
@@ -85,6 +86,7 @@ const App = function App() {
 
         <Route path="/login" element={<Login />} />
         <Route path="/launcher-auth" element={<LauncherAuth />} />
+        <Route path="/launcher-auth/resultado" element={<LauncherAuthResult />} />
         <Route path="/register" element={<Register />} />
         <Route path="/verifyAccess" element={<VerifyAccess />} />
         <Route path="/complete-registration" element={<CompleteGoogleRegistration />} />

@@ -5,6 +5,7 @@ import {
   Activity,
   Settings,
   Database,
+  Package,
   Smartphone,
   Award,
   Menu,
@@ -24,6 +25,7 @@ import SystemPreferencesView from "../../components/admin/gestion/SystemPreferen
 import MenuManagerView from "../../components/admin/gestion/MenuManagerView";
 import AchievementsManagerView from "../../components/admin/gestion/AchievementsManagerView";
 import GameVersionsManagerView from "../../components/admin/gestion/GameVersionsManagerView";
+import GameModsManagerView from "../../components/admin/gestion/GameModsManagerView";
 import LoadingOverlay from "../../components/shared/LoadingOverlay";
 import api from "../../api/axios";
 
@@ -78,10 +80,16 @@ function Gestion() {
   const canAdminCommunities = permissions.includes("Communities.admin");
 
   const menuCategories = [
+    ...(canManageGameVersions ? [{
+      title: "Versión",
+      items: [
+        { id: "gameVersions", label: "Perfiles de rendimiento", icon: <Database size={18} /> },
+        { id: "gameMods", label: "Mods", icon: <Package size={18} /> },
+      ],
+    }] : []),
     {
       title: "Base",
       items: [
-        ...(canManageGameVersions ? [{ id: "gameVersions", label: "Versiones del juego", icon: <Database size={18} /> }] : []),
         { id: "editions", label: "Control de ediciones", icon: <ShieldCheck size={18} /> },
         { id: "achievements", label: "Insignias y Logros", icon: <Award size={18} /> },
         { id: "ticketCatalogs", label: "Catálogos de Tickets", icon: <Database size={18} /> },
@@ -214,6 +222,7 @@ function Gestion() {
             <div className="flex-1 bg-black/10 border border-white/10 rounded-[2rem] flex flex-col relative min-w-0">
             <div className="p-8">
               {activeSection === "gameVersions" && canManageGameVersions && <GameVersionsManagerView />}
+              {activeSection === "gameMods" && canManageGameVersions && <GameModsManagerView />}
               {activeSection === "editions" && <EditionsManagerView />}
                 {activeSection === "achievements" && <AchievementsManagerView />}
                 {activeSection === "ticketCatalogs" && <TicketCatalogManagerView />}

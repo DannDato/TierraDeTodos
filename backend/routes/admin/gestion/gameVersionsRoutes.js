@@ -1,6 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import { tmpdir } from 'node:os';
+import { listGamePublication, publishGameManifest } from '../../../controllers/admin/gestion/gamePublicationsController.js';
 import { verifyToken } from '../../../middlewares/verifyToken.js';
 import { checkPermissions } from '../../../middlewares/checkPermissions.js';
 import { listReleases, createRelease, setReleasePublication, deleteRelease, listReleaseAssets, signModpackUpload, signForgeUpload, uploadReleaseBackground, backgroundUploadLimit } from '../../../controllers/admin/gestion/gameVersionsController.js';
@@ -22,6 +23,8 @@ function receiveBackground(req, res, next) {
   });
 }
 
+router.get('/game-versions/publication', verifyToken, manage, listGamePublication);
+router.post('/game-versions/publication', verifyToken, manage, publishGameManifest);
 router.get('/game-versions/assets', verifyToken, manage, listReleaseAssets);
 router.post('/game-versions/assets/background', verifyToken, manage, receiveBackground, uploadReleaseBackground);
 router.post('/game-versions/assets/forge', verifyToken, manage, signForgeUpload);
