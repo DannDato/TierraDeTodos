@@ -4,6 +4,8 @@ import React from "react"
 
 // Páginas de home
 import Home from "./pages/home/Home"
+import Faq from "./pages/home/Faq";
+import PrivacyNotice from "./pages/home/PrivacyNotice";
 // Páginas de autenticación
 import Login from "./pages/auth/Login"
 import LauncherAuth, { launcherRequestKey } from "./pages/auth/LauncherAuth.jsx";
@@ -34,6 +36,19 @@ import EmblemsAdmin from "./pages/admin/Emblems";
 import NotFound from "./pages/home/NotFound";
 import LoadingOverlay from "./components/shared/LoadingOverlay";
 
+
+function PostLoginStart() {
+  const [target] = React.useState(() => {
+    if (sessionStorage.getItem(launcherRequestKey)) return "/launcher-auth";
+    return sessionStorage.getItem("tdtReturnToTickets") ? "/tickets" : null;
+  });
+
+  useEffect(() => {
+    if (target === "/tickets") sessionStorage.removeItem("tdtReturnToTickets");
+  }, [target]);
+
+  return target ? <Navigate to={target} replace /> : <Start />;
+}
 
 const App = function App() {
   const location = useLocation();
@@ -83,6 +98,8 @@ const App = function App() {
       <LoadingOverlay isVisible={shouldUseGlobalOverlay && routeLoading} message="Cargando pantalla..." />
       <Routes>
         <Route path="/" element={<Home />} />
+        <Route path="/faq" element={<Faq />} />
+        <Route path="/privacidad" element={<PrivacyNotice />} />
 
         <Route path="/login" element={<Login />} />
         <Route path="/launcher-auth" element={<LauncherAuth />} />
@@ -97,7 +114,7 @@ const App = function App() {
         <Route element={<DashboardLayout />}>
           <Route path="/profile" element={<Profile />} />
           <Route path="/progress" element={<Progress />} />
-          <Route path="/start" element={sessionStorage.getItem(launcherRequestKey) ? <Navigate to="/launcher-auth" replace /> : <Start />} />
+          <Route path="/start" element={<PostLoginStart />} />
           <Route path="/tickets" element={<Tickets />} />
           <Route path="/players" element={<Players />} />
           <Route path="/news" element={<News />} />

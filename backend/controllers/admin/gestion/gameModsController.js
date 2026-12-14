@@ -1,19 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { open, unlink } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { officialModDownload } from '../../../utils/officialModDownload.js';
 import { models } from '../../../models/index.js';
 import { gameModsPrefix } from '../../../models/gameMods.model.js';
-import { createR2Client } from './gameVersionsController.js';
+import { createR2Client, resolveForgeUrl } from './gameVersionsController.js';
+import { latestGamePublication } from '../../launcher/gameVersionsController.js';
+import { inspectForgeJar, checkForgeTarget, ModValidationError } from '../../../utils/forgeModMetadata.js';
 
-export const modUploadLimit = 64 * 1024 ** 2;
+export { modUploadLimit } from '../../../utils/forgeModMetadata.js';
 const jarName = /^[^\\/:*?"<>|\u0000-\u001f]{1,251}\.jar$/i;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 function serialize(mod) {
-  return { id: mod.id, name: mod.name, description: mod.description ?? null, fileName: mod.file_name, sizeBytes: Number(mod.size_bytes), enabled: !mod.deletedAt };
+  return { id: mod.id, name: mod.name, description: mod.description ?? null, fileName: mod.file_name, sizeBytes: Number(mod.size_bytes), enabled: !mod.deletedAt, checkedForForge: Boolean(mod.forge_metadata) };
 }
 
 export async function listMods(req, res) {
@@ -44,23 +46,18 @@ export async function uploadMod(req, res) {
     if (!jarName.test(fileName) || file.size < 22) {
       return res.status(422).json({ message: 'Selecciona un archivo .jar válido.' });
     }
-    const header = Buffer.alloc(4);
-    const fileHandle = await open(file.path, 'r');
-    try {
-      await fileHandle.read(header, 0, header.length, 0);
-    } finally {
-      await fileHandle.close();
-    }
-    if (header.readUInt32BE() !== 0x504b0304) {
-      return res.status(422).json({ message: 'El archivo no tiene formato JAR.' });
-    }
     if (!name || name.length > 150) {
       return res.status(422).json({ message: 'Indica un nombre de hasta 150 caracteres.' });
     }
 
+    const metadata = await inspectForgeJar(file.path);
+    const publication = await latestGamePublication();
+    const sharedForge = publication?.settings?.forge;
+    const target = sharedForge ? { minecraft: sharedForge.game_version, forge: sharedForge.loader_version } : resolveForgeUrl('');
+    const warnings = target ? checkForgeTarget(metadata, target) : [];
     const id = randomUUID();
     const key = gameModsPrefix + id + '.jar';
-    const mod = models.GameMods.build({ id, name, description: description || null, file_name: fileName, object_key: key, size_bytes: file.size });
+    const mod = models.GameMods.build({ id, name, description: description || null, file_name: fileName, object_key: key, size_bytes: file.size, forge_metadata: metadata });
     await mod.validate();
     client = createR2Client();
     stream = createReadStream(file.path);
@@ -73,8 +70,9 @@ export async function uploadMod(req, res) {
       IfNoneMatch: '*',
     }), { abortSignal: AbortSignal.timeout(180_000) });
     await mod.save();
-    return res.status(201).json({ mod: serialize(mod) });
+    return res.status(201).json({ mod: serialize(mod), warnings });
   } catch (error) {
+    if (error instanceof ModValidationError) return res.status(422).json({ message: error.message });
     console.error('No se pudo guardar el mod:', error.name);
     return res.status(502).json({ message: 'No se pudo guardar el mod en el catálogo.' });
   } finally {

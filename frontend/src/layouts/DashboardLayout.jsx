@@ -7,7 +7,10 @@ function DashboardLayout({ children, maxWidthClass = "max-w-[1800px]" }) {
   const location = useLocation();
   const token = localStorage.getItem("token");
 
-  if (!token) {return <Navigate to="/login" replace state={{ from: location.pathname }} />;}
+  if (!token) {
+    const login = location.pathname === "/tickets" ? "/login?continue=tickets" : "/login";
+    return <Navigate to={login} replace state={{ from: location.pathname }} />;
+  }
 
   return (
     <Controls maxWidthClass={maxWidthClass}>{children || <Outlet />}</Controls>

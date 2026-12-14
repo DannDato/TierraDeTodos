@@ -26,6 +26,7 @@ export default function GameModsManagerView() {
   const [listError, setListError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [warnings, setWarnings] = useState([]);
   const busy = loading || Boolean(uploadStatus) || changingAvailability || savingDescription;
 
   useEffect(() => {
@@ -65,6 +66,7 @@ export default function GameModsManagerView() {
     body.append('file', file);
     setError('');
     setNotice('');
+    setWarnings([]);
     setUploadStatus('Subiendo archivo…');
     try {
       const { data } = await api.post(endpoint, body, {
@@ -72,7 +74,7 @@ export default function GameModsManagerView() {
         timeout: 300_000,
         onUploadProgress: ({ loaded, total }) => setUploadStatus(
           !total ? 'Subiendo archivo…' : loaded >= total
-            ? 'Guardando en R2…'
+            ? 'Validando JAR y guardando en R2…'
             : 'Subiendo archivo… ' + Math.floor(loaded / total * 100) + '%'
         ),
       });
@@ -81,7 +83,8 @@ export default function GameModsManagerView() {
       setFile(null);
       setName('');
       setDescription('');
-      setNotice('Mod agregado al catálogo.');
+      setNotice('JAR de Forge validado y agregado al catálogo.');
+      setWarnings(data.warnings ?? []);
     } catch (failure) {
       setError(failure.response?.data?.message || 'No se pudo subir el mod.');
     } finally {
@@ -179,6 +182,11 @@ export default function GameModsManagerView() {
         <p role="status" className="text-sm">{uploadStatus || notice || 'Cargando mods…'}</p>
       )}
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+      {warnings.length > 0 && (
+        <ul className="space-y-1 text-sm text-amber-300">
+          {warnings.map(warning => <li key={warning}>{warning}</li>)}
+        </ul>
+      )}
       {listError && <p role="alert" className="text-sm text-red-300">{listError}</p>}
       {!loading && !listError && !mods.length && (
         <p className="text-sm text-[var(--ins-text-gray)]">Todavía no hay mods en el catálogo.</p>

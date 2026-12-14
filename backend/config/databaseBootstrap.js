@@ -6,6 +6,8 @@ import { up as migrateGameModDescription } from '../migrations/20261211_add_game
 import { up as migrateGameModSource } from '../migrations/20261211_add_game_mod_source_url.js';
 import { up as migrateGamePublicationSeason } from '../migrations/20261211_add_game_publication_season.js';
 import { up as migrateGamePublicationSettings } from '../migrations/20261211_add_game_publication_settings.js';
+import { up as migrateGameModMetadata } from '../migrations/20261214_add_game_mod_metadata.js';
+import { up as migrateGameGraphicsVariants } from '../migrations/20261214_add_game_graphics_variants.js';
 import { db, loadModels, models } from '../models/index.js';
 import { FK_DEFINITIONS, SEED_ORDER } from './databaseBootstrapConfig.js';
 
@@ -86,7 +88,9 @@ export async function initializeDatabase() {
         await loadModels();
         await db.authenticate();
         await models.GameVersions.sync();
+        await migrateGameGraphicsVariants(db.getQueryInterface(), DataTypes);
         await models.GameMods.sync();
+        await migrateGameModMetadata(db.getQueryInterface(), DataTypes);
         await migrateGameModDescription(db.getQueryInterface(), DataTypes);
         await migrateGameModSource(db.getQueryInterface(), DataTypes);
         await models.GamePublications.sync();

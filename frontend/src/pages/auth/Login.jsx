@@ -1,7 +1,7 @@
 import MinecraftBackground from "../../components/home/MinecraftBackground";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import api from "../../api/axios";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import Input from "../../elements/Input";
 import Button from "../../elements/Button";
@@ -15,6 +15,11 @@ import { ArrowLeft, Pencil } from "lucide-react";
 
 function Login() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const returnToTickets = params.get("continue") === "tickets";
+  useEffect(() => {
+    if (returnToTickets && !localStorage.getItem("token")) sessionStorage.setItem("tdtReturnToTickets", "1");
+  }, [returnToTickets]);
   const token = localStorage.getItem("token");
 
   const [loading, setLoading] = useState(false);
@@ -23,7 +28,7 @@ function Login() {
   const [usuarioError, setUsuarioError] = useState(false);
   const [passwordError, setPasswordError] = useState(false);
 
-  if (token) {return <Navigate to="/start" replace />;}
+  if (token) {return <Navigate to={returnToTickets ? "/tickets" : "/start"} replace />;}
 
 
   // Login tradicional

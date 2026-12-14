@@ -38,10 +38,11 @@ function Footer({ socialLinks, showSections = true }) {
             <p className="text-sm md:text-base font-light text-gray-400 max-w-sm">
               El mejor servidor de Minecraft con la mejor comunidad.
             </p>
-            {showSections && <ul className="mt-6 space-y-2 text-sm font-medium text-gray-300 flex flex-row  gap-4 ">
+            {showSections && <ul className="mt-6 flex flex-wrap gap-4 text-sm font-medium text-gray-300 ">
               <li><a href="/">Inicio</a></li>
               <li><a href="/login">Iniciar sesión</a></li>
               <li><a href="/register">Registrarse</a></li>
+              <li><a href="/faq">FAQ</a></li>
             </ul>}
           </div>
 
@@ -66,6 +67,8 @@ function Footer({ socialLinks, showSections = true }) {
           <p className="text-xs md:text-sm font-light text-gray-500 text-center md:text-left">
             © {new Date().getFullYear()} Tierra de Todos. Todos los derechos reservados.
           </p>
+
+          <a href="/privacidad" className="text-xs font-medium text-gray-300 hover:text-[var(--secondary-color)]">Aviso de privacidad</a>
 
           <p className="text-xs md:text-sm font-light text-gray-500 flex items-center gap-1.5 justify-center">
             Construido bloque a bloque con amor

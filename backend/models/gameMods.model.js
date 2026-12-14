@@ -34,6 +34,7 @@ export default (sequelize, DataTypes) => sequelize.define('GameMods', {
       },
     },
   },
+  forge_metadata: { type: DataTypes.JSON, allowNull: true },
   size_bytes: {
     type: DataTypes.BIGINT.UNSIGNED,
     allowNull: false,

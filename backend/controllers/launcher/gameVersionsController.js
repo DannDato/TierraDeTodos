@@ -1,9 +1,9 @@
 import { officialModDownload } from '../../utils/officialModDownload.js';
 import { models } from '../../models/index.js';
-import { gameProfiles } from '../../models/gameVersions.model.js';
+import { gameProfiles, gameVisualProfiles, graphicsVariants } from '../../models/gameVersions.model.js';
 
 export function getR2PublicUrl(key) {
-  if (!key) return null;
+  if (typeof key !== 'string' || !key) return null;
   const base = process.env.R2_PUBLIC_URL;
   if (!base || !URL.canParse(base)) return null;
 
@@ -16,14 +16,36 @@ export function getR2PublicUrl(key) {
   return url.href;
 }
 
-export function latestGamePublication() {
-  return models.GamePublications.findOne({ order: [['createdAt', 'DESC'], ['id', 'DESC']] });
+function readJsonField(value) {
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function latestGamePublication(transaction) {
+  const item = await models.GamePublications.findOne({
+    order: [['createdAt', 'DESC'], ['id', 'DESC']],
+    transaction,
+  });
+  if (!item) return null;
+
+  const { id, version, createdAt } = item;
+  return {
+    id, version, createdAt,
+    profiles: readJsonField(item.profiles),
+    common_mods: readJsonField(item.common_mods),
+    season: readJsonField(item.season),
+    settings: readJsonField(item.settings),
+  };
 }
 
 export function publicationBackgroundKey(publication) {
   return publication.settings
     ? publication.settings.backgroundObjectKey
-    : gameProfiles.map(profile => publication.profiles[profile]?.background_object_key).find(Boolean);
+    : gameVisualProfiles.map(profile => publication.profiles?.[profile]?.background_object_key).find(Boolean);
 }
 
 export async function getPublishedBackground(_req, res) {
@@ -53,27 +75,50 @@ export async function getGameVersion(req, res) {
   if (publication && req.query.format !== '2') {
     return res.status(426).json({ message: 'Actualiza el launcher para instalar el manifiesto común.' });
   }
-  const release = publication?.profiles[profile] ?? await models.GameVersions.findOne({
+  const gpu = req.query.gpu;
+  const variant = profile === 'calidad' && typeof gpu === 'string' && Object.hasOwn(graphicsVariants, gpu)
+    ? publication?.profiles?.[graphicsVariants[gpu]]
+    : null;
+  const release = publication ? variant ?? publication.profiles?.[profile] : await models.GameVersions.findOne({
     where: { profile, published: true },
     order: [['published_at', 'DESC'], ['id', 'DESC']],
   });
 
+  if (!release && publication?.settings?.automaticProfiles) {
+    return res.status(404).json({ message: 'No hay una versión publicada para este perfil.' });
+  }
+  if (publication && (!release?.manifest_id || !getR2PublicUrl(release.modpack_object_key))) {
+    return res.status(409).json({ message: 'La publicación activa no tiene un ZIP visual válido para este perfil.' });
+  }
+
   if (!release) return res.status(404).json({ message: 'No hay una versión publicada para este perfil.' });
+
+  const commonMods = publication?.common_mods;
+  const seasonalMods = publication?.season?.mods ?? [];
+  const validMod = mod => mod?.id && typeof mod.fileName === 'string' && Number.isSafeInteger(mod.sizeBytes) &&
+    mod.sizeBytes > 0 && (mod.sourceUrl ? officialModDownload(mod.sourceUrl) : getR2PublicUrl(mod.objectKey));
+  if (publication && (!publication.id || !Array.isArray(commonMods) || !Array.isArray(seasonalMods) ||
+      !commonMods.every(validMod) || !seasonalMods.every(validMod))) {
+    return res.status(409).json({ message: 'La publicación activa tiene datos de mods incompletos. Publica una revisión nueva desde Gestión.' });
+  }
 
   const game = publication?.settings?.forge ?? release;
   return res.json({
-    profile: release.profile,
+    profile,
+    graphicsVariant: variant ? gpu : null,
     version: publication?.version ?? release.version,
     manifestId: publication?.id ?? release.manifest_id,
     publishedAt: publication?.createdAt ?? release.published_at,
     ...(publication ? {
-      commonMods: [...publication.common_mods, ...(publication.season?.mods ?? [])].map(mod => ({
+      commonMods: [...commonMods, ...seasonalMods].map(mod => ({
         id: mod.id, fileName: mod.fileName, sizeBytes: mod.sizeBytes,
         url: mod.sourceUrl ? officialModDownload(mod.sourceUrl) : getR2PublicUrl(mod.objectKey),
       })),
       visualId: release.manifest_id,
     } : {}),
-    serverAddress: publication?.settings?.serverAddress ?? release.server_address ?? null,
+    serverAddress: publication?.settings?.automaticProfiles
+      ? publication.settings.serverAddress ?? null
+      : publication?.settings?.serverAddress ?? release.server_address ?? null,
     backgroundUrl: getR2PublicUrl(publication?.settings ? publicationBackgroundKey(publication) : release.background_object_key),
     game: {
       version: game.game_version,

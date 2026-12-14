@@ -9,7 +9,9 @@ import AlertModal from '../../../elements/AlertModal';
 const endpoint = '/admin/game-versions';
 const versionLabels = ['Mayor', 'Menor', 'Parche'];
 const versionPart = /^(0|[1-9][0-9]{0,8})$/;
-const profileLabels = { calidad: 'Calidad', equilibrado: 'Equilibrado', rendimiento: 'Rendimiento' };
+const profileLabels = { calidad: 'Calidad', equilibrado: 'Equilibrado', rendimiento: 'Rendimiento',
+  calidad_amd: 'Calidad · AMD', calidad_nvidia: 'Calidad · NVIDIA',
+};
 
 export default function GameVersionsManagerView() {
   const [releases, setReleases] = useState([]);
@@ -88,8 +90,15 @@ export default function GameVersionsManagerView() {
       setAssets(current => ({ ...current, [profile]: data.url }));
       setUrl(data.url);
     } catch (err) {
-      setError(err.response?.data?.message ||
-        'No se pudo completar la subida de ' + label + ' a R2. Puedes reintentar o pegar su enlace público.');
+      if (err.response?.data?.message) {
+        setError(err.response.data.message);
+      } else if (err.response) {
+        setError('R2 rechazó el ZIP (HTTP ' + err.response.status + ').');
+      } else if (err.code === 'ERR_NETWORK') {
+        setError('El navegador no pudo subir el ZIP. Revisa la conexión y que R2 permita el origen ' + window.location.origin + ' en su política CORS.');
+      } else {
+        setError('No se pudo preparar la subida del ZIP. Reintenta o pega su enlace público.');
+      }
     } finally {
       setUploading('');
     }
@@ -138,14 +147,17 @@ export default function GameVersionsManagerView() {
   return (
     <section className="space-y-6 text-[var(--ins-text-white)]">
       <div>
-        <h2 className="text-xl font-bold">Perfiles de rendimiento</h2>
-        <p className="mt-1 text-sm text-[var(--ins-text-gray)]">Publica el manifiesto común y gestiona los ZIP visuales.</p>
+        <h2 className="text-xl font-bold">Publicación</h2>
+        <p className="mt-1 text-sm text-[var(--ins-text-gray)]">{releases.length ? 'Publica el manifiesto común y gestiona los ZIP visuales.' : 'Crea un perfil visual para habilitar la publicación.'}</p>
       </div>
 
-      <GamePublicationForm releases={releases} profiles={profiles} disabled={disabled}
-        latestBackground={assets.background} defaultForgeUrl={defaultForgeUrl} />
+      {releases.length > 0 && (
+        <GamePublicationForm releases={releases} disabled={disabled}
+          latestBackground={assets.background} defaultForgeUrl={defaultForgeUrl} />
+      )}
 
-      <details className="group rounded-xl border border-white/10">
+      {profiles.length > 0 && (
+      <details open={releases.length === 0} className="group rounded-xl border border-white/10">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold hover:bg-white/5 [&::-webkit-details-marker]:hidden">
           Crear versión visual por perfil
           <ChevronDown size={16} aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180" />
@@ -201,11 +213,11 @@ export default function GameVersionsManagerView() {
           </div>
         </form>
       </details>
+      )}
 
       {uploading && <p role="status" className="text-sm">{uploading}</p>}
       {assetError && <p className="text-sm text-[var(--ins-text-gray)]">{assetError}</p>}
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-      {!busy && !error && releases.length === 0 && <p className="text-sm text-[var(--ins-text-gray)]">Todavía no hay versiones.</p>}
       <ul className="divide-y divide-white/10">
         {releases.map(release => (
           <li key={release.id} className="flex flex-wrap items-center justify-between gap-3 py-3">

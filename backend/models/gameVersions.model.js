@@ -1,4 +1,6 @@
 export const gameProfiles = ['calidad', 'equilibrado', 'rendimiento'];
+export const graphicsVariants = { amd: 'calidad_amd', nvidia: 'calidad_nvidia' };
+export const gameVisualProfiles = [...gameProfiles, ...Object.values(graphicsVariants)];
 
 function validateSize(value) {
   const size = Number(value);
@@ -23,7 +25,7 @@ function validateModpackKey(value) {
 export default (sequelize, DataTypes) => sequelize.define('GameVersions', {
   id: { type: DataTypes.INTEGER.UNSIGNED, primaryKey: true, autoIncrement: true },
   manifest_id: { type: DataTypes.UUID, allowNull: false, defaultValue: DataTypes.UUIDV4 },
-  profile: { type: DataTypes.ENUM(...gameProfiles), allowNull: false },
+  profile: { type: DataTypes.ENUM(...gameVisualProfiles), allowNull: false },
   version: {
     type: DataTypes.STRING(32),
     allowNull: false,

@@ -5,11 +5,11 @@ import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } f
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Op, UniqueConstraintError } from 'sequelize';
 import { models } from '../../../models/index.js';
-import { gameProfiles } from '../../../models/gameVersions.model.js';
+import { gameVisualProfiles } from '../../../models/gameVersions.model.js';
 import { getR2PublicUrl } from '../../launcher/gameVersionsController.js';
 import { normalizeMinecraftServerAddress } from '../../../utils/minecraftServerAddress.js';
 
-const defaultForge = 'https://descargas.dannprod.com/tdt-system/gameVersions/forge-1.21.1-52.1.20-installer.jar';
+const defaultForge = 'https://maven.minecraftforge.net/net/minecraftforge/forge/1.21.1-52.1.20/forge-1.21.1-52.1.20-installer.jar';
 const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 
 export function getObjectKey(input, extension) {
@@ -73,7 +73,7 @@ export async function listReleaseAssets(_req, res) {
         if (rest.length) continue;
         let slot;
         if (/\.zip$/i.test(filename)) {
-          if (name && !gameProfiles.includes(folder)) continue;
+          if (name && !gameVisualProfiles.includes(folder)) continue;
           slot = name ? folder : 'sharedZip';
         } else if (/\.(png|jpe?g)$/i.test(filename) && Size <= backgroundUploadLimit) {
           if (name && folder !== 'backgrounds') continue;
@@ -102,7 +102,7 @@ export async function listReleaseAssets(_req, res) {
 export async function signModpackUpload(req, res) {
   const { profile } = req.params;
   const { size } = req.body ?? {};
-  if (!gameProfiles.includes(profile)) {
+  if (!gameVisualProfiles.includes(profile)) {
     return res.status(400).json({ message: 'Perfil de instalación inválido.' });
   }
   if (!Number.isSafeInteger(size) || size < 22 || size > r2UploadLimit) {
@@ -267,10 +267,10 @@ export async function listReleases(_req, res) {
     attributes: ['id', 'version', 'profile', 'published', 'modpack_object_key', 'loader_version', 'server_address', 'background_object_key'],
     order: [['id', 'DESC']],
   });
-  const nextVersions = Object.fromEntries(gameProfiles.map(profile => [
+  const nextVersions = Object.fromEntries(gameVisualProfiles.map(profile => [
     profile, suggestVersion(rows.filter(row => row.profile === profile)),
   ]));
-  return res.json({ releases: rows.map(summarize), profiles: gameProfiles, nextVersions, defaultForgeUrl: getDefaultForgeUrl() });
+  return res.json({ releases: rows.map(summarize), profiles: gameVisualProfiles, nextVersions, defaultForgeUrl: getDefaultForgeUrl() });
 }
 
 async function latestSetting(profile, field) {
@@ -283,8 +283,8 @@ async function latestSetting(profile, field) {
 
 export async function createRelease(req, res) {
   const { profile, url, forgeUrl = '', serverAddress = '', backgroundUrl = '', published = false, version: requestedVersion } = req.body ?? {};
-  if (!gameProfiles.includes(profile)) {
-    return res.status(400).json({ message: 'Selecciona Calidad, Equilibrado o Rendimiento.' });
+  if (!gameVisualProfiles.includes(profile)) {
+    return res.status(400).json({ message: 'Selecciona un perfil o una variante visual válida.' });
   }
   const key = getObjectKey(typeof url === 'string' ? url.trim() : url, /\.zip$/i);
   if (!key || typeof published !== 'boolean') {

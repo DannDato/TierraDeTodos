@@ -83,7 +83,7 @@ function Gestion() {
     ...(canManageGameVersions ? [{
       title: "Versión",
       items: [
-        { id: "gameVersions", label: "Perfiles de rendimiento", icon: <Database size={18} /> },
+        { id: "gameVersions", label: "Publicación", icon: <Database size={18} /> },
         { id: "gameMods", label: "Mods", icon: <Package size={18} /> },
       ],
     }] : []),
