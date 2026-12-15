@@ -9,6 +9,8 @@ import injectLogAction from "./middlewares/injectLogAction.js";
 import secureDelay from "./middlewares/secureDelay.js";
 import { reconcileRecentNotifications } from './helpers/reconcileNotifications.js';
 
+import { attachLauncherSessions } from './helpers/launcherSessions.js';
+
 // Crear la app
 const app = express()
 
@@ -52,7 +54,7 @@ app.use(process.env.FOLDER || '', routes)
 
 const port = process.env.PORT || 3000;
 
-app.listen(port, ()=> {
+const server = app.listen(port, ()=> {
     console.clear();
     console.log("\n\n____________________________________________________________________\n");
     let type= !dbConnection ? 'error' : 'info';
@@ -60,6 +62,8 @@ app.listen(port, ()=> {
     logAction({accion: `Servidor iniciado en ${process.env.NODE_ENV}`,apartado: 'Server',query: 'N/A',tabla: 'N/A',condicion: 'N/A',valor: 'N/A',type: type});
     logAction({accion: `El servidor esta funcionando en ${process.env.BACKEND_URL}:${port}/`,apartado: 'Server',query: 'N/A',tabla: 'N/A',condicion: 'N/A',valor: 'N/A',type: type});
 });
+
+attachLauncherSessions(server, (process.env.FOLDER || '').replace(/\/$/, '') + '/launcher/session-events');
 
 setInterval(() => {
     reconcileRecentNotifications().catch((error) => {

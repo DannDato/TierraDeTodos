@@ -1,7 +1,9 @@
+import { useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Lock, MessageCircle, MessageSquareWarning, RefreshCw, Search, Send, ShieldAlert, User, X, XCircle } from "lucide-react";
 
 import api from "../../api/axios";
+import { addTicketMessage, useLiveConversation, useTicketEvents } from "../../hooks/useTicketEvents";
 import LoadingOverlay from "../../components/shared/LoadingOverlay";
 import AlertModal from "../../elements/AlertModal";
 import Button from "../../elements/Button";
@@ -45,6 +47,8 @@ const copyTpCommandToClipboard = async (x, y, z) => {
 };
 
 function Reports() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTicket = Number(searchParams.get('ticket'));
   const currentUser = {
     role: localStorage.getItem("role") || "ADMIN",
   };
@@ -64,6 +68,7 @@ function Reports() {
 
   const [chatTicket, setChatTicket] = useState(null);
   const [chatData, setChatData] = useState(null);
+  const revision = useTicketEvents();
   const [chatLoading, setChatLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
@@ -129,10 +134,11 @@ function Reports() {
     loadCatalogs();
   }, []);
 
-  const loadTickets = useCallback(async (q, includeClosed, includeRejected) => {
+  const loadTickets = useCallback(async (q, includeClosed, includeRejected, { silent = false, signal } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const { data } = await api.get("/admin/reports/tickets", {
+        signal,
         params: {
           q: q || undefined,
           includeClosed,
@@ -140,16 +146,18 @@ function Reports() {
         },
       });
 
+      if (signal?.aborted) return;
       setTickets(Array.isArray(data?.tickets) ? data.tickets : []);
       setCanCloseTicket(Boolean(data?.canCloseTicket));
       setLastUpdatedAt(new Date());
       setLoadError(false);
     } catch {
+      if (silent || signal?.aborted) return;
       setTickets([]);
       setCanCloseTicket(false);
       setLoadError(true);
     } finally {
-      setLoading(false);
+      if (!silent && !signal?.aborted) setLoading(false);
     }
   }, []);
 
@@ -160,6 +168,13 @@ function Reports() {
 
     return () => clearTimeout(timer);
   }, [searchTerm, showClosed, showRejected, loadTickets]);
+
+  useEffect(() => {
+    if (!revision) return;
+    const controller = new AbortController();
+    void loadTickets(searchTerm.trim(), showClosed, showRejected, { silent: true, signal: controller.signal });
+    return () => controller.abort();
+  }, [revision, loadTickets, searchTerm, showClosed, showRejected]);
 
   const refreshTickets = useCallback(async () => {
     try {
@@ -206,31 +221,35 @@ function Reports() {
     [ticketTypes]
   );
 
-  const openChat = useCallback(async (ticket) => {
-    // Feedback inmediato en UI: al abrir conversación se considera leído.
-    setTickets((prev) => prev.map((t) => (t.id === ticket.id ? { ...t, unreadCount: 0 } : t)));
+  useLiveConversation({
+    ticket: chatTicket, revision, basePath: "/admin/reports/tickets", setData: setChatData, setLoading: setChatLoading,
+  });
 
+  const openChat = useCallback((ticket) => {
+    setTickets(previous => previous.map(item => item.id === ticket.id ? { ...item, unreadCount: 0 } : item));
     setChatTicket(ticket);
     setChatData(null);
     setChatLoading(true);
-
-    try {
-      const { data } = await api.get(`/admin/reports/tickets/${ticket.id}/messages`);
-      setChatData(data);
-    } catch {
-      setChatData({ ticket, messages: [] });
-    } finally {
-      setChatLoading(false);
-    }
   }, []);
+
+  useEffect(() => {
+    if (Number.isSafeInteger(requestedTicket) && requestedTicket > 0 && requestedTicket !== Number(chatTicket?.id)) {
+      openChat({ id: requestedTicket });
+    }
+  }, [requestedTicket, chatTicket?.id, openChat]);
 
   const closeChat = useCallback(() => {
     setChatTicket(null);
     setChatData(null);
-  }, []);
+    if (searchParams.has("ticket")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("ticket");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const handleMessageSent = useCallback((newMessage) => {
-    setChatData((prev) => (prev ? { ...prev, messages: [...prev.messages, newMessage] } : prev));
+    setChatData(previous => addTicketMessage(previous, newMessage));
   }, []);
 
   return (

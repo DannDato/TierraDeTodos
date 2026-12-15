@@ -308,6 +308,7 @@ function UserDetailsModal({
                         onChange={onRoleChange}
                         options={roleOptions}
                         placeholder="Selecciona un role"
+                        dropdownClassName="z-[230]"
                       />
                       {selectedRoleOption?.color && (
                         <span
@@ -332,6 +333,7 @@ function UserDetailsModal({
                         onChange={onStatusChange}
                         options={statusOptions || []}
                         placeholder="Selecciona estatus"
+                        dropdownClassName="z-[230]"
                       />
                       {selectedStatusOption?.color && (
                         <span

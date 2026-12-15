@@ -1,3 +1,6 @@
+import { QueryTypes } from 'sequelize';
+import { NotifyUsers } from '../../helpers/notifications.js';
+import { notifyInboxChanged, notifyTicketChanged, notifyTicketRead } from '../../helpers/launcherSessions.js';
 import { db, models } from '../../models/index.js';
 import handleError from '../../handlers/handleError.js';
 
@@ -15,6 +18,19 @@ const parseOptionalNumber = (value) => {
 };
 
 class TicketsController {
+  getUnreadCount = async (req, res) => {
+    try {
+      const count = await models.tickets_messages.count({
+        where: { seenByUser: false, sourceScreen: 'REPORTS' },
+        include: [{ model: models.tickets, as: 'ticket', where: { userId: req.user.id } }],
+      });
+      res.set('Cache-Control', 'private, no-store');
+      return res.json({ count });
+    } catch (error) {
+      return handleError(res, req, error, 'Error al consultar respuestas sin leer');
+    }
+  };
+
   // GET /user/tickets â€” lista los tickets del usuario autenticado
   getMyTickets = async (req, res) => {
     try {
@@ -122,7 +138,7 @@ class TicketsController {
       if (!type)     return res.status(400).json({ message: 'Tipo de ticket invÃ¡lido' });
       if (!priority) return res.status(400).json({ message: 'Prioridad de ticket invÃ¡lida' });
 
-      const ticket = await db.transaction(async (transaction) => {
+      const { ticket, recipients } = await db.transaction(async (transaction) => {
         const createdTicket = await models.tickets.create({
           userId,
           typeKey,
@@ -148,9 +164,33 @@ class TicketsController {
           message: description
         }, { transaction });
 
-        return createdTicket;
+        const managers = await db.query(
+          `SELECT DISTINCT up.userId
+           FROM user_permissions up
+           INNER JOIN Permissions p ON p.key = up.permission AND p.active = 1
+           WHERE up.permission = :permission`,
+          { replacements: { permission: 'tickets.manage' }, type: QueryTypes.SELECT, transaction }
+        );
+
+        const userIds = managers.map(manager => manager.userId);
+        const { recipients } = userIds.length ? await NotifyUsers(userIds, {
+          key: 'TICKET_CREATED:' + createdTicket.id,
+          type: 'TICKET',
+          category: 'tickets',
+          title: 'Nuevo reporte',
+          message: createdTicket.subject,
+          priority: 'NORMAL',
+          entityType: 'TICKET',
+          entityId: createdTicket.id,
+          actionTarget: '/reports?ticket=' + createdTicket.id,
+          icon: 'MessageSquareWarning',
+        }, req, transaction) : { recipients: [] };
+
+        return { ticket: createdTicket, recipients };
       });
 
+      notifyTicketChanged(ticket);
+      notifyInboxChanged(recipients);
       await req.logAction({
         accion: 'Ticket creado correctamente',
         apartado: 'Tickets',
@@ -180,7 +220,7 @@ class TicketsController {
 
       if (!ticket) return res.status(404).json({ message: 'Ticket no encontrado' });
 
-      await models.tickets_messages.update(
+      const [markedRead] = await models.tickets_messages.update(
         { seenByUser: true },
         {
           where: {
@@ -189,6 +229,8 @@ class TicketsController {
           }
         }
       );
+
+      if (markedRead) notifyTicketRead(userId);
 
       const messages = await models.tickets_messages.findAll({
         where: { ticketId },
@@ -245,6 +287,7 @@ class TicketsController {
         message
       });
 
+      notifyTicketChanged(ticket);
       await req.logAction({
         accion: 'Mensaje agregado a ticket',
         apartado: 'Tickets',

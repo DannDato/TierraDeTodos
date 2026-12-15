@@ -1,3 +1,4 @@
+import { notifyLauncherSession } from '../../../helpers/launcherSessions.js';
 import { db, models } from '../../../models/index.js';
 import { QueryTypes } from 'sequelize';
 import { applyRolePresetPermissions } from '../../../helpers/applyRolePresetPermissions.js';
@@ -478,6 +479,7 @@ class UsersController {
       }
 
       await transaction.commit();
+      if (statusChanged) notifyLauncherSession(userId);
 
       await req.logAction({
         accion: 'Datos de usuario actualizados',

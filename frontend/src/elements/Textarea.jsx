@@ -4,6 +4,8 @@ export default function Textarea({
   placeholder,
   value,
   onChange,
+  onKeyDown,
+  disabled = false,
   error = false,
   rows = 4,
 }) {
@@ -24,6 +26,8 @@ export default function Textarea({
       <textarea
         value={value}
         onChange={onChange}
+        onKeyDown={onKeyDown}
+        disabled={disabled}
         placeholder={placeholder}
         rows={rows}
         className={`w-full px-4 py-3 outline-none transition resize-none

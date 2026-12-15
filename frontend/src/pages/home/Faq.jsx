@@ -10,8 +10,9 @@ function normalize(text) {
   return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 }
 
-export default function Faq() {
+export default function Faq({ embedded = false }) {
   const navigate = useNavigate();
+  const ticketsPath = embedded ? "/launcher/tickets" : "/tickets";
   const [query, setQuery] = useState('');
   const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
   const sections = terms.length ? faqSections.map(section => ({
@@ -25,15 +26,13 @@ export default function Faq() {
 
   return (
     <>
-      <div className="[&>header]:bg-[var(--black-color)]/90">
-        <Navbar />
-      </div>
+      {!embedded && <div className="[&>header]:bg-[var(--black-color)]/90"><Navbar /></div>}
       <main className="min-h-screen bg-[var(--white-color)] text-[var(--black-color)]">
-        <header className="px-5 pb-8 pt-28 text-center sm:pb-12 sm:pt-32">
+        <header className={embedded ? "px-5 py-8 text-center sm:py-12" : "px-5 pb-8 pt-28 text-center sm:pb-12 sm:pt-32"}>
           <div className="mx-auto max-w-3xl px-4">
             <h1 className="text-3xl font-extrabold tracking-tight sm:text-5xl">Preguntas frecuentes</h1>
             <div className="mx-auto mt-3 h-1 w-12 rounded-full bg-[var(--secondary-color)]" />
-            <p className="mt-4 text-sm text-[var(--ins-text-dark)] sm:text-base">Encuentra ayuda para TDTL, Minecraft y tu cuenta de Tierra de Todos.</p>
+            <p className="mt-4 text-sm text-[var(--ins-text-dark)] sm:text-base">Encuentra ayuda para TDT, Minecraft y tu cuenta de Tierra de Todos.</p>
           </div>
         </header>
         <div className="mx-auto max-w-6xl px-5 pb-14 sm:px-8 sm:pb-20">
@@ -81,7 +80,7 @@ export default function Faq() {
                           </summary>
                           <p className="max-w-[75ch] pb-4 text-sm leading-relaxed text-[var(--ins-text-dark)]">{answer}</p>
                           {target && (
-                            <Link to={target} className="mb-4 inline-block text-sm font-semibold text-[var(--hover-secondary)] underline-offset-4 hover:underline">
+                            <Link to={target === "/tickets" ? ticketsPath : target} target={embedded && target !== "/tickets" ? "_blank" : undefined} rel={embedded ? "noreferrer" : undefined} className="mb-4 inline-block text-sm font-semibold text-[var(--hover-secondary)] underline-offset-4 hover:underline">
                               {label}
                             </Link>
                           )}
@@ -101,13 +100,13 @@ export default function Faq() {
 
           <section className="mt-7 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-black/10 bg-white/25 p-5">
             <h2 className="text-lg font-bold">¿Todavía necesitas ayuda?</h2>
-            <Button className="bg-[var(--hover-secondary)]! hover:brightness-90" onClick={() => navigate('/tickets')}>
+            <Button className="bg-[var(--hover-secondary)]! hover:brightness-90" onClick={() => navigate(ticketsPath)}>
               <MessageSquarePlus size={17} aria-hidden="true" /> Crear un reporte
             </Button>
           </section>
         </div>
       </main>
-      <Footer />
+      {!embedded && <Footer />}
     </>
   );
 }

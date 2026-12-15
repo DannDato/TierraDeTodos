@@ -25,6 +25,7 @@ export default defineConfig(({ mode, command }) => {
         '/api': {
           target: `${targetBase}:${targetPort}`,
           changeOrigin: true,
+        ws: true,
           rewrite: (path) => path.replace(/^\/api/, ''),
         },
       },

@@ -3,6 +3,7 @@ import { QueryTypes } from 'sequelize';
 
 import { db, models } from '../../models/index.js';
 import handleError from '../../handlers/handleError.js';
+import { notifyTicketChanged, notifyTicketReply } from '../../helpers/launcherSessions.js';
 import { NotifyUser } from '../../helpers/notifications.js';
 
 const normalizeText = (value) => String(value || '').trim();
@@ -232,17 +233,36 @@ class AdminReportsController {
       if (!message) return res.status(400).json({ message: 'El mensaje no puede estar vacÃ­o' });
       if (message.length > 5000) return res.status(400).json({ message: 'El mensaje no puede superar 5000 caracteres' });
 
-      const created = await models.tickets_messages.create({
-        ticketId,
-        userId: req.user.id,
-        authorUsername: 'Sistema',
-        authorRole: 'SYSTEM',
-        sourceScreen: 'REPORTS',
-        seenByUser: false,
-        seenByAdmin: true,
-        message
+      const created = await db.transaction(async transaction => {
+        const reply = await models.tickets_messages.create({
+          ticketId,
+          userId: req.user.id,
+          authorUsername: 'Sistema',
+          authorRole: 'SYSTEM',
+          sourceScreen: 'REPORTS',
+          seenByUser: false,
+          seenByAdmin: true,
+          message
+        }, { transaction });
+
+        await NotifyUser(ticket.userId, {
+          key: 'TICKET_REPLY:' + reply.id,
+          type: 'TICKET',
+          category: 'tickets',
+          title: 'Respondieron a tu ticket',
+          message: ticket.subject,
+          priority: 'NORMAL',
+          entityType: 'TICKET',
+          entityId: ticketId,
+          actionTarget: '/tickets?ticket=' + ticketId,
+          icon: 'MessageSquare',
+        }, req, transaction);
+
+        return reply;
       });
 
+      notifyTicketChanged(ticket);
+      notifyTicketReply(ticket.userId, ticketId);
       await req.logAction({
         accion: 'Respuesta administrativa enviada a ticket',
         apartado: 'Reports',
@@ -272,7 +292,8 @@ class AdminReportsController {
       }
 
       await ticket.update({ statusKey: 'CERRADO' });
-      await NotifyUser(ticket.userId, { key: `TICKET_CLOSED:${ticket.id}`, type: 'TICKET', category: 'tickets', title: 'Ticket cerrado', message: ticket.subject, priority: 'NORMAL', entityType: 'TICKET', entityId: ticket.id, actionTarget: '/tickets', icon: 'MessageSquareWarning' }, req);
+      notifyTicketChanged(ticket);
+      await NotifyUser(ticket.userId, { key: `TICKET_CLOSED:${ticket.id}`, type: 'TICKET', category: 'tickets', title: 'Ticket cerrado', message: ticket.subject, priority: 'NORMAL', entityType: 'TICKET', entityId: ticket.id, actionTarget: '/tickets?ticket=' + ticket.id, icon: 'MessageSquareWarning' }, req);
 
       await req.logAction({
         accion: 'Ticket cerrado por administrador',
@@ -305,7 +326,8 @@ class AdminReportsController {
       }
 
       await ticket.update({ statusKey: 'RECHAZADO' });
-      await NotifyUser(ticket.userId, { key: `TICKET_REJECTED:${ticket.id}`, type: 'TICKET', category: 'tickets', title: 'Ticket rechazado', message: ticket.subject, priority: 'HIGH', entityType: 'TICKET', entityId: ticket.id, actionTarget: '/tickets', icon: 'ShieldAlert' }, req);
+      notifyTicketChanged(ticket);
+      await NotifyUser(ticket.userId, { key: `TICKET_REJECTED:${ticket.id}`, type: 'TICKET', category: 'tickets', title: 'Ticket rechazado', message: ticket.subject, priority: 'HIGH', entityType: 'TICKET', entityId: ticket.id, actionTarget: '/tickets?ticket=' + ticket.id, icon: 'ShieldAlert' }, req);
 
       await req.logAction({
         accion: 'Ticket rechazado por administrador',

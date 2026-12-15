@@ -44,7 +44,7 @@ api.interceptors.response.use(
       localStorage.removeItem("token");
       localStorage.removeItem("user"); 
       // redirigir al login
-      if (window.location.pathname !== '/login') {
+      if (!['/login', '/launcher/tickets'].includes(window.location.pathname)) {
         window.location.href = '/login';
       }
     } else if (error.response?.status === 403){

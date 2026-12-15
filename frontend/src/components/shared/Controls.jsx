@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import * as Icons from "lucide-react";
 import api from "../../api/axios";
+import { useTicketEvents } from "../../hooks/useTicketEvents";
 import AlertModal from "../../elements/AlertModal";
 import Background from "../../elements/Background";
 import UserDefault from "../../img/user_default.png";
@@ -26,6 +27,7 @@ function Controls({ children, maxWidthClass = "max-w-[1800px]" }) {
   const [notifications, setNotifications] = useState([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const notificationsRef = useRef(null);
+  const notificationRevision = useTicketEvents(false, true);
 
   const userMenuItems = menuItems.filter((item) => String(item.menuGroup || "user") === "user");
   const adminMenuItems = menuItems.filter((item) => String(item.menuGroup || "user") === "admin");
@@ -48,7 +50,7 @@ function Controls({ children, maxWidthClass = "max-w-[1800px]" }) {
     loadNotifications();
     const interval = window.setInterval(loadNotifications, 30000);
     return () => { active = false; window.clearInterval(interval); };
-  }, [location.pathname]);
+  }, [location.pathname, notificationRevision]);
 
   useEffect(() => {
     const loadMenu = async () => {

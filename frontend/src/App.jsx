@@ -99,6 +99,8 @@ const App = function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/faq" element={<Faq />} />
+        <Route path="/launcher/faq" element={<Faq embedded />} />
+        <Route path="/launcher/tickets" element={<Tickets embedded />} />
         <Route path="/privacidad" element={<PrivacyNotice />} />
 
         <Route path="/login" element={<Login />} />

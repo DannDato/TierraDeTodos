@@ -1,4 +1,6 @@
-﻿export default (sequelize, DataTypes) => {
+﻿import { notifyLauncherSession } from '../helpers/launcherSessions.js';
+
+export default (sequelize, DataTypes) => {
 
   const Sessions = sequelize.define('Sessions', {
 
@@ -50,6 +52,13 @@
         fields: ['userId']
       }
     ]
+  });
+
+  Sessions.addHook('afterBulkUpdate', ({ attributes, where, transaction }) => {
+    if (attributes.revoked !== true || !Number.isInteger(Number(where?.userId))) return;
+    const notify = () => notifyLauncherSession(where.userId);
+    if (transaction) transaction.afterCommit(notify);
+    else notify();
   });
 
   Sessions.associate = (models) => {

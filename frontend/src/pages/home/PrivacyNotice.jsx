@@ -8,7 +8,7 @@ const sections = [
   [
     "alcance",
     "Alcance del aviso",
-    "Este aviso describe el tratamiento de datos personales en la aplicación web de Tierra de Todos y en su launcher de escritorio, TDTL. Se aplica al registro, el inicio de sesión, el uso de las funciones de la comunidad, la instalación del juego y la atención de reportes.",
+    "Este aviso describe el tratamiento de datos personales en la aplicación web de Tierra de Todos y en su launcher de escritorio, TDT. Se aplica al registro, el inicio de sesión, el uso de las funciones de la comunidad, la instalación del juego y la atención de reportes.",
     "La página pública se puede consultar sin iniciar sesión. Las funciones de cuenta, como el perfil, las comunidades, el progreso y los tickets, usan información asociada a tu cuenta."
   ],
   [
@@ -37,14 +37,14 @@ const sections = [
     "Google, Twitch y cuentas vinculadas",
     "Si eliges acceso con Google o Twitch, el proveedor autentica tu cuenta y devuelve un identificador de usuario y, según el proveedor y los permisos concedidos, el correo, el nombre visible y el avatar. Tierra de Todos utiliza esos datos para asociar la identidad externa con la cuenta correcta.",
     "Twitch muestra los permisos solicitados en su pantalla de autorización. Puedes revisar allí el alcance antes de continuar y administrar el acceso concedido desde la configuración de tu cuenta del proveedor.",
-    "Al autorizar TDTL desde el navegador, la web entrega un código temporal al launcher en tu equipo para que complete el acceso. La sesión del navegador y la del launcher se guardan por separado."
+    "Al autorizar TDT desde el navegador, la web entrega un código temporal al launcher en tu equipo para que complete el acceso. La sesión del navegador y la del launcher se guardan por separado."
   ],
   [
     "tdtl",
-    "Datos y archivos en TDTL",
-    "TDTL conserva en el equipo preferencias como el último perfil usado, el modo de pantalla, la memoria y la configuración gráfica. Cuando el almacenamiento protegido de Electron está disponible, se usa para guardar la sesión local.",
-    "Al elegir un perfil, TDTL consulta el manifiesto a la API. Para Calidad puede enviar la variante solicitada, como AMD o NVIDIA. La detección de la gráfica se usa localmente para elegir esa variante.",
-    "Java, Forge, el ZIP visual, los mods, las configuraciones y los registros de arranque se guardan en el equipo. Si abres un ticket desde TDTL, el launcher abre la web. Revisa y elimina de cualquier registro o captura que adjuntes las contraseñas, los códigos y otros datos que no sean necesarios."
+    "Datos y archivos en TDT",
+    "TDT conserva en el equipo preferencias como el último perfil usado, el modo de pantalla, la memoria y la configuración gráfica. Cuando el almacenamiento protegido de Electron está disponible, se usa para guardar la sesión local.",
+    "Al elegir un perfil, TDT consulta el manifiesto a la API. Para Calidad puede enviar la variante solicitada, como AMD o NVIDIA. La detección de la gráfica se usa localmente para elegir esa variante.",
+    "Java, Forge, el ZIP visual, los mods, las configuraciones y los registros de arranque se guardan en el equipo. Si abres un ticket desde TDT, el launcher abre la web. Revisa y elimina de cualquier registro o captura que adjuntes las contraseñas, los códigos y otros datos que no sean necesarios."
   ],
   [
     "terceros",
@@ -57,7 +57,7 @@ const sections = [
     "conservacion",
     "Sesiones, archivos locales y conservación",
     "El navegador usa almacenamiento local para conservar el acceso a la cuenta y datos de interfaz como el usuario o el avatar. También usa almacenamiento de sesión para pasos temporales, como continuar hacia Tickets después de iniciar sesión.",
-    "Puedes cerrar sesiones en Perfil y borrar los datos locales desde tu navegador. En TDTL puedes cerrar sesión y eliminar una instalación desde Ajustes. Eliminar una instalación afecta los archivos locales de ese perfil, incluidos sus mundos locales. Estas acciones no tramitan por sí solas la cancelación de datos que estén en el servidor.",
+    "Puedes cerrar sesiones en Perfil y borrar los datos locales desde tu navegador. En TDT puedes cerrar sesión y eliminar una instalación desde Ajustes. Eliminar una instalación afecta los archivos locales de ese perfil, incluidos sus mundos locales. Estas acciones no tramitan por sí solas la cancelación de datos que estén en el servidor.",
     "Si necesitas saber durante cuánto tiempo se conserva un dato concreto, indica si se trata de un registro de acceso, un ticket, información del perfil u otra categoría en tu consulta de privacidad."
   ],
   [
@@ -88,7 +88,7 @@ export default function PrivacyNotice() {
           <div className="mx-auto max-w-3xl">
             <h1 className="text-3xl font-extrabold tracking-tight sm:text-5xl">Aviso de privacidad</h1>
             <div className="mx-auto mt-3 h-1 w-12 rounded-full bg-[var(--secondary-color)]" />
-            <p className="mt-4 text-sm text-[var(--ins-text-dark)] sm:text-base">Qué datos usan Tierra de Todos y TDTL, para qué sirven y cómo puedes solicitar su revisión.</p>
+            <p className="mt-4 text-sm text-[var(--ins-text-dark)] sm:text-base">Qué datos usan Tierra de Todos y TDT, para qué sirven y cómo puedes solicitar su revisión.</p>
           </div>
         </header>
         <div className="mx-auto grid max-w-6xl items-start gap-6 px-5 pb-14 sm:px-8 sm:pb-20 lg:grid-cols-[14rem_minmax(0,1fr)]">

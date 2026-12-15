@@ -47,33 +47,23 @@ const logNotification = async (req, action, notification, recipients) => {
   } catch { /* no romper el flujo principal por auditoría */ }
 };
 
-export const NotifyUser = async (userId, notificationData, req) => {
-  const transaction = await db.transaction();
-  try {
-    const { notification, created } = await createNotification(notificationData, transaction);
-    const recipients = await deliver(notification.id, [userId], transaction);
-    await transaction.commit();
-    await logNotification(req, created ? 'Notificación creada y entregada' : 'Notificación entregada idempotentemente', notification, recipients);
-    return { notification, recipients, created };
-  } catch (error) {
-    await transaction.rollback();
-    throw error;
-  }
-};
+async function notifyRecipients(userIds, data, req, transaction) {
+  const { notification, created } = await createNotification(data, transaction);
+  const recipients = await deliver(notification.id, userIds, transaction);
+  transaction.afterCommit(() => logNotification(
+    req,
+    created ? 'Notificación creada y entregada' : 'Notificación entregada idempotentemente',
+    notification,
+    recipients
+  ));
+  return { notification, recipients, created };
+}
 
-export const NotifyUsers = async (userIds, notificationData, req) => {
-  const transaction = await db.transaction();
-  try {
-    const { notification, created } = await createNotification(notificationData, transaction);
-    const recipients = await deliver(notification.id, userIds, transaction);
-    await transaction.commit();
-    await logNotification(req, created ? 'Notificación múltiple creada y entregada' : 'Notificación múltiple entregada idempotentemente', notification, recipients);
-    return { notification, recipients, created };
-  } catch (error) {
-    await transaction.rollback();
-    throw error;
-  }
-};
+export const NotifyUsers = (userIds, data, req, transaction) => transaction
+  ? notifyRecipients(userIds, data, req, transaction)
+  : db.transaction(current => notifyRecipients(userIds, data, req, current));
+
+export const NotifyUser = (userId, data, req, transaction) => NotifyUsers([userId], data, req, transaction);
 
 export const NotifyAll = async (notificationData, req) => {
   const users = await models.Users.findAll({ attributes: ['id'] });

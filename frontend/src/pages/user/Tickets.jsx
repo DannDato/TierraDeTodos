@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import api from "../../api/axios";
+import { addTicketMessage, useLiveConversation, useTicketEvents } from "../../hooks/useTicketEvents";
 import LoadingOverlay from "../../components/shared/LoadingOverlay";
 import AlertModal from "../../elements/AlertModal";
 import Button from "../../elements/Button";
@@ -38,12 +39,12 @@ const STATUS_STYLE = {
 };
 const statusStyle = (key) => STATUS_STYLE[key] ?? STATUS_STYLE["CERRADO"];
 
-function Tickets() {
-  const [searchParams] = useSearchParams();
+function Tickets({ embedded = false }) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const currentUser = {
     id:       Number(localStorage.getItem("userId")),
     username: localStorage.getItem("username") || "Jugador",
-    role:     localStorage.getItem("role") || "USER",
+    role:     embedded ? null : localStorage.getItem("role") || "USER",
   };
 
   // catálogos
@@ -62,6 +63,7 @@ function Tickets() {
   // modal de chat
   const [chatTicket,  setChatTicket]  = useState(null);
   const [chatData,    setChatData]    = useState(null); // { ticket, messages }
+  const revision = useTicketEvents(embedded);
   const [chatLoading, setChatLoading] = useState(false);
 
   const [alertConfig, setAlertConfig] = useState({
@@ -98,21 +100,21 @@ function Tickets() {
       }
     };
 
-    const loadMyTickets = async () => {
-      try {
-        setTicketsLoading(true);
-        const { data } = await api.get("/user/tickets");
-        setTickets(Array.isArray(data?.tickets) ? data.tickets : []);
-      } catch {
-        setTickets([]);
-      } finally {
-        setTicketsLoading(false);
-      }
-    };
-
     loadCatalogs();
-    loadMyTickets();
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get("/user/tickets", { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setTickets(Array.isArray(data?.tickets) ? data.tickets : []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setTicketsLoading(false);
+      });
+    return () => controller.abort();
+  }, [revision]);
 
   useEffect(() => {
     if (!ticketTypes.length || !priorityOptions.length) return;
@@ -199,27 +201,36 @@ function Tickets() {
   };
 
   // ── chat modal ─────────────────────────────────────────────────────────────
-  const openChat = useCallback(async (ticket) => {
-    // Feedback inmediato en UI: al abrir conversación se considera leído.
-    setTickets((prev) => prev.map((t) => (t.id === ticket.id ? { ...t, unreadCount: 0 } : t)));
+  useLiveConversation({
+    ticket: chatTicket, revision, basePath: "/user/tickets", setData: setChatData, setLoading: setChatLoading,
+  });
 
+  const openChat = useCallback((ticket) => {
+    setTickets(previous => previous.map(item => item.id === ticket.id ? { ...item, unreadCount: 0 } : item));
     setChatTicket(ticket);
     setChatData(null);
     setChatLoading(true);
-    try {
-      const { data } = await api.get(`/user/tickets/${ticket.id}/messages`);
-      setChatData(data);
-    } catch {
-      setChatData({ ticket, messages: [] });
-    } finally {
-      setChatLoading(false);
-    }
   }, []);
 
-  const closeChat = useCallback(() => { setChatTicket(null); setChatData(null); }, []);
+  const requestedTicket = Number(searchParams.get("ticket"));
+  useEffect(() => {
+    if (!Number.isSafeInteger(requestedTicket) || requestedTicket <= 0) return;
+    const ticket = tickets.find(item => Number(item.id) === requestedTicket);
+    if (ticket && Number(chatTicket?.id) !== requestedTicket) openChat(ticket);
+  }, [requestedTicket, tickets, chatTicket?.id, openChat]);
+
+  const closeChat = useCallback(() => {
+    setChatTicket(null);
+    setChatData(null);
+    if (searchParams.has("ticket")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("ticket");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const handleMessageSent = useCallback((newMsg) => {
-    setChatData((prev) => prev ? { ...prev, messages: [...prev.messages, newMsg] } : prev);
+    setChatData(previous => addTicketMessage(previous, newMsg));
   }, []);
 
   // ── render ─────────────────────────────────────────────────────────────────
@@ -242,7 +253,7 @@ function Tickets() {
 
         <div className="mb-8 px-2">
           <div className="flex items-center gap-2 text-xs font-bold text-[var(--ins-text-gray)] uppercase tracking-widest mb-2">
-            <span>{currentUser.role}</span><span>/</span>
+            {currentUser.role && <><span>{currentUser.role}</span><span>/</span></>}
             <span className="text-[var(--secondary-color)]">Tickets</span>
           </div>
           <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight">Centro de Tickets</h1>
