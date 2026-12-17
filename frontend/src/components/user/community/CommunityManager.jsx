@@ -194,7 +194,7 @@ function MembersTable({ members = [], actionId = null, onRemoveMember, community
 }
 
 
-export default function CommunityManager({ isOpen, onClose }) {
+export default function CommunityManager({ isOpen, onClose, onSaved }) {
   const [formData, setFormData] = useState({
     plataforma: "",
     streamer: "",
@@ -211,12 +211,15 @@ export default function CommunityManager({ isOpen, onClose }) {
 
   const [communityLogoPreview, setCommunityLogoPreview] = useState(CommunityDefault);
   const [persistedLogoUrl, setPersistedLogoUrl] = useState("");
+  const [removeLogo, setRemoveLogo] = useState(false);
   const [emblemFile, setEmblemFile] = useState(null);
   const [emblemPreview, setEmblemPreview] = useState("");
   const [persistedEmblemUrl, setPersistedEmblemUrl] = useState("");
 
   const [members, setMembers] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [hasFormChanges, setHasFormChanges] = useState(false);
   const [canManage, setCanManage] = useState(null);
 
@@ -244,6 +247,7 @@ export default function CommunityManager({ isOpen, onClose }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const pendingActionRef = useRef(null);
+  const submittingRef = useRef(false);
   const logoObjectUrlRef = useRef(null);
 
 
@@ -260,7 +264,7 @@ export default function CommunityManager({ isOpen, onClose }) {
       return;
     }
 
-    setCommunityLogoPreview(persistedLogoUrl || CommunityDefault);
+    setCommunityLogoPreview(CommunityDefault);
   };
 
 
@@ -281,6 +285,7 @@ export default function CommunityManager({ isOpen, onClose }) {
 
       setCommunityData(c);
       setPersistedLogoUrl(logoUrl);
+      setRemoveLogo(false);
       setCommunityLogoPreview(logoUrl || CommunityDefault);
 
       setPersistedEmblemUrl(existingEmblem);
@@ -348,6 +353,7 @@ export default function CommunityManager({ isOpen, onClose }) {
 
     const openManager = async () => {
       setLoading(true);
+      setLoadError("");
       setCanManage(null);
 
       try {
@@ -359,10 +365,11 @@ export default function CommunityManager({ isOpen, onClose }) {
 
         if (!allowed) return;
 
-        await Promise.allSettled([loadCommunityInfo(), loadMembers(), loadRequests()]);
+        const currentCommunity = await loadCommunityInfo();
+        if (isMounted && currentCommunity?.isLeader) await Promise.allSettled([loadMembers(), loadRequests()]);
       } catch (_error) {
         if (!isMounted) return;
-        setCanManage(false);
+        setLoadError("No se pudo cargar la gestión de la comunidad. Intenta de nuevo.");
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -373,12 +380,14 @@ export default function CommunityManager({ isOpen, onClose }) {
     return () => {
       isMounted = false;
     };
-  }, [isOpen]);
+  }, [isOpen, loadAttempt]);
 
 
   const handleChange = (field, value) => {
     if (field === "streamerLogo") {
-      setFormData((prev) => ({ ...prev, streamerLogo: value instanceof File ? value : null }));
+      if (!(value instanceof File)) return;
+      setRemoveLogo(false);
+      setFormData((prev) => ({ ...prev, streamerLogo: value }));
       setLogoPreviewFromFile(value);
       setHasFormChanges(true);
       return;
@@ -389,9 +398,16 @@ export default function CommunityManager({ isOpen, onClose }) {
   };
 
 
+  const handleRemoveLogo = () => {
+    setFormData((prev) => ({ ...prev, streamerLogo: null }));
+    setRemoveLogo(true);
+    setLogoPreviewFromFile(null);
+    setHasFormChanges(true);
+  };
+
   const handleEmblemChange = (file, previewUrl) => {
     setEmblemFile(file instanceof File ? file : null);
-    setEmblemPreview(previewUrl || "");
+    setEmblemPreview(file ? previewUrl : null);
     setHasFormChanges(true);
   };
 
@@ -407,7 +423,10 @@ export default function CommunityManager({ isOpen, onClose }) {
       reload: false,
     });
 
-    if (shouldReload) window.location.reload();
+    if (shouldReload) {
+      onClose();
+      void onSaved();
+    }
   };
 
 
@@ -544,17 +563,14 @@ export default function CommunityManager({ isOpen, onClose }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (isSubmitting) return;
-
+    if (submittingRef.current || loading || canManage !== true || loadError) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     setLoading(true);
 
     try {
-      const token = localStorage.getItem("token");
-      const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
-
       let logoUrl = "";
-      let emblemUrl = persistedEmblemUrl || "";
+      let emblemUrl = emblemPreview === null ? null : persistedEmblemUrl || "";
 
       if (formData.streamerLogo instanceof File) {
         const logoForm = new FormData();
@@ -563,7 +579,6 @@ export default function CommunityManager({ isOpen, onClose }) {
         const uploadRes = await api.post("/user/communities/logo", logoForm, {
           headers: {
             "Content-Type": "multipart/form-data",
-            ...authHeaders,
           },
         });
 
@@ -577,31 +592,28 @@ export default function CommunityManager({ isOpen, onClose }) {
         const emblemRes = await api.post("/user/communities/emblem", emblemForm, {
           headers: {
             "Content-Type": "multipart/form-data",
-            ...authHeaders,
           },
         });
 
         emblemUrl = emblemRes.data.url;
       }
 
-      await api.post(
+      const { status } = await api.post(
         "/user/communities",
         {
           platform: formData.plataforma,
           streamerUsername: formData.streamer,
-          streamerImage: logoUrl,
           streamerLink: formData.canal,
-          communityName: formData.nombreComunidad,
-          shortname: formData.nombreCorto,
+          communityName: formData.nombreComunidad.trim(),
+          shortname: formData.nombreCorto.trim(),
           color: formData.color,
           color2: formData.color2,
           text_color: formData.textColor,
           flag_pattern: formData.flagPattern,
           emblem_url: emblemUrl,
           description: formData.descripcionComunidad,
-          logo_url: logoUrl || persistedLogoUrl || "",
-        },
-        token ? { headers: authHeaders } : {}
+          logo_url: removeLogo ? null : logoUrl || persistedLogoUrl || "",
+        }
       );
 
       setPersistedEmblemUrl(emblemUrl);
@@ -610,7 +622,7 @@ export default function CommunityManager({ isOpen, onClose }) {
       setAlertConfig({
         isOpen: true,
         type: "success",
-        title: "Comunidad actualizada",
+        title: status === 201 ? "Comunidad creada" : "Comunidad actualizada",
         message: "Comunidad y estandarte guardados correctamente.",
         reload: true,
       });
@@ -625,6 +637,7 @@ export default function CommunityManager({ isOpen, onClose }) {
         reload: false,
       });
     } finally {
+      submittingRef.current = false;
       setLoading(false);
       setIsSubmitting(false);
     }
@@ -650,9 +663,9 @@ export default function CommunityManager({ isOpen, onClose }) {
   return createPortal((
     <div className="fixed inset-0 z-[240] flex items-center justify-center transition-opacity duration-200">
 
-      <div className="absolute inset-0 bg-black/45 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/45 backdrop-blur-sm" onClick={isSubmitting ? undefined : onClose} />
 
-      <LoadingOverlay isVisible={loading} message="Cargando información de la comunidad..." />
+      <LoadingOverlay isVisible={loading} message={isSubmitting ? "Guardando comunidad..." : "Cargando información de la comunidad..."} />
 
       <AlertModal isOpen={alertConfig.isOpen} type={alertConfig.type} title={alertConfig.title} message={alertConfig.message} onClose={closeAlert} onConfirm={closeAlert} confirmText="Cerrar" cancelText="Cerrar" className="z-[320]" />
 
@@ -661,18 +674,19 @@ export default function CommunityManager({ isOpen, onClose }) {
 
       <div className="relative w-[calc(100%-1rem)] sm:w-[calc(100%-2rem)] max-w-7xl max-h-[94dvh] h-[94dvh] lg:h-[92vh] p-4 sm:p-6 lg:p-8 modal-main overflow-y-auto">
 
-        <button onClick={onClose} className="absolute top-4 right-4 text-[var(--ins-text-gray)] hover:text-[var(--secondary-color)] text-2xl font-bold">
+        <button onClick={onClose} disabled={isSubmitting} className="absolute top-4 right-4 text-[var(--ins-text-gray)] hover:text-[var(--secondary-color)] text-2xl font-bold">
           ×
         </button>
 
 
         <h2 className="text-2xl font-bold mb-6 text-[var(--white-color)] flex items-center gap-2">
           <Video size={28} style={{ color: "var(--secondary-color)" }} />
-          Gestionar comunidad
+          {communityData ? "Gestionar comunidad" : "Crear comunidad"}
         </h2>
 
 
-        {!loading && (
+        {loadError && <div role="alert" className="space-y-3"><p>{loadError}</p><Button onClick={() => setLoadAttempt(value => value + 1)}>Reintentar</Button></div>}
+        {!loading && canManage && !loadError && (
           <form className="flex flex-col gap-6" onSubmit={handleSubmit}>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
@@ -697,7 +711,7 @@ export default function CommunityManager({ isOpen, onClose }) {
                         color2: formData.color2 || communityData?.color2,
                         text_color: formData.textColor,
                         flag_pattern: formData.flagPattern,
-                        emblem_url: emblemPreview || persistedEmblemUrl || "",
+                        emblem_url: emblemPreview || "",
                         logo_url: communityLogoPreview,
                         leader: {
                           ...((communityData && communityData.leader) || {}),
@@ -715,7 +729,15 @@ export default function CommunityManager({ isOpen, onClose }) {
 
 
                   <div className="w-full mt-3" style={{ maxWidth: 340 }}>
-                    <FilePickerButton label="Cambiar imagen de comunidad" onFileSelect={(file) => handleChange("streamerLogo", file)} accept="image/*" />
+                    <FilePickerButton label="Imagen de comunidad" buttonText="Seleccionar imagen" onFileSelect={(file) => handleChange("streamerLogo", file)} accept="image/*" />
+                    {!removeLogo && (persistedLogoUrl || formData.streamerLogo) && (
+                      <button type="button" className="mt-2 text-xs text-red-300 hover:underline" onClick={handleRemoveLogo}>
+                        Quitar imagen de comunidad
+                      </button>
+                    )}
+                    {removeLogo && persistedLogoUrl && (
+                      <p className="mt-2 text-xs text-[var(--ins-text-gray)]">La imagen se quitará al guardar.</p>
+                    )}
 
                     {formData.streamerLogo instanceof File && (
                       <span className="text-xs text-green-400 mt-2 block">
@@ -726,10 +748,10 @@ export default function CommunityManager({ isOpen, onClose }) {
 
 
                   <div className="w-full pt-4 self-center" style={{ maxWidth: 340 }}>
-                    {hasFormChanges && (
+                    {(!communityData || hasFormChanges) && (
                       <div className="flex justify-center mt-3">
                         <Button type="submit" variant="primary" disabled={isSubmitting || loading}>
-                          {isSubmitting || loading ? "Guardando..." : "Guardar cambios"}
+                          {isSubmitting || loading ? "Guardando..." : communityData ? "Guardar cambios" : "Crear comunidad"}
                         </Button>
                       </div>
                     )}
@@ -764,14 +786,14 @@ export default function CommunityManager({ isOpen, onClose }) {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-                    <InfoRow icon={<Users size={16} />} label="Nombre de la comunidad" value={<Input name="nombreComunidad" value={formData.nombreComunidad} onChange={(e) => handleChange("nombreComunidad", e.target.value)} placeholder="Nombre de la comunidad" />} />
+                    <InfoRow icon={<Users size={16} />} label="Nombre de la comunidad" value={<Input name="nombreComunidad" required maxLength={100} value={formData.nombreComunidad} onChange={(e) => handleChange("nombreComunidad", e.target.value)} placeholder="Nombre de la comunidad" />} />
 
-                    <InfoRow icon={<Hash size={16} />} label="Nombre corto" value={<Input name="nombreCorto" value={formData.nombreCorto} onChange={(e) => handleChange("nombreCorto", e.target.value)} placeholder="Nombre corto para visualización" />} />
+                    <InfoRow icon={<Hash size={16} />} label="Nombre corto" value={<Input name="nombreCorto" required maxLength={50} pattern={"[a-zA-Z0-9_\\-]+"} value={formData.nombreCorto} onChange={(e) => handleChange("nombreCorto", e.target.value)} placeholder="Nombre corto para visualización" />} />
 
                   </div>
 
 
-                  <InfoRow icon={<FileText size={16} />} label="Descripcion" value={<Input name="descripcionComunidad" value={formData.descripcionComunidad} onChange={(e) => handleChange("descripcionComunidad", e.target.value)} placeholder="Describe tu comunidad" />} />
+                  <InfoRow icon={<FileText size={16} />} label="Descripcion" value={<Input name="descripcionComunidad" maxLength={500} value={formData.descripcionComunidad} onChange={(e) => handleChange("descripcionComunidad", e.target.value)} placeholder="Describe tu comunidad" />} />
 
                 </section>
 
@@ -930,7 +952,7 @@ export default function CommunityManager({ isOpen, onClose }) {
                 )}
 
 
-                <MembersTable members={members} actionId={activeAction.type === "member" ? activeAction.id : null} onRemoveMember={handleRemoveMember} communityLogoUrl={communityLogoPreview} />
+                {communityData && <MembersTable members={members} actionId={activeAction.type === "member" ? activeAction.id : null} onRemoveMember={handleRemoveMember} communityLogoUrl={communityLogoPreview} />}
 
               </div>
 

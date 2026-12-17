@@ -1,3 +1,4 @@
+import { revokeDeviceSessions } from '../../../helpers/deviceSessions.js';
 import { db } from '../../../models/index.js';
 import { QueryTypes } from 'sequelize';
 import handleError from '../../../handlers/handleError.js';
@@ -283,25 +284,9 @@ class devicesController {
         }
       );
 
-      let revokedSessions = 0;
-
-      if (authorized === 'DENIED') {
-        const devices = [...new Set(ownerRows.map((row) => row.user_agent).filter(Boolean))];
-        if (devices.length > 0) {
-          const [affectedRows] = await db.models.Sessions.update(
-            { revoked: true },
-            {
-              where: {
-                userId,
-                device: devices,
-                revoked: false
-              },
-              transaction
-            }
-          );
-          revokedSessions = affectedRows;
-        }
-      }
+      const revokedSessions = authorized === 'DENIED'
+        ? (await revokeDeviceSessions(userId, { device_hash: deviceHash, user_agent: ownerRows[0].user_agent }, transaction)).length
+        : 0;
 
       await transaction.commit();
 

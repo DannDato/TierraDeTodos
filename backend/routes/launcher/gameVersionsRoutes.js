@@ -1,4 +1,5 @@
 import express from 'express';
+import { assignGameIdentity } from '../../controllers/launcher/gameIdentityController.js';
 import { getGameVersion, getPublishedBackground } from '../../controllers/launcher/gameVersionsController.js';
 import { verifyToken } from '../../middlewares/verifyToken.js';
 
@@ -32,6 +33,8 @@ router.get('/account-status', verifyToken, async (req, res, next) => {
     return next(error);
   }
 });
+
+router.post('/game-identity', verifyToken, assignGameIdentity);
 
 router.get('/game-versions/background', getPublishedBackground);
 router.get('/game-versions/:profile/manifest', verifyToken, (req, res, next) => {

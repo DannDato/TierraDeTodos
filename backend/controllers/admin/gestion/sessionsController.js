@@ -1,3 +1,4 @@
+import { canManageRole } from '../../../helpers/adminPermissionScope.js';
 import { db, models } from '../../../models/index.js';
 import { QueryTypes } from 'sequelize';
 import handleError from '../../../handlers/handleError.js';
@@ -43,6 +44,7 @@ class sessionsController {
           id: session.id,
           userId: session.userId,
           username: session.username,
+          client: /(?:^|\s)TDTL?\/[^\s]+/i.test(session.device || '') ? 'launcher' : 'app',
           device: session.device || 'unknown-device',
           deviceFolio: session.deviceFolio || null,
           ip: session.ip || null,
@@ -83,13 +85,17 @@ class sessionsController {
           {
             model: models.Users,
             as: 'user',
-            attributes: ['username']
+            attributes: ['username', 'role']
           }
         ]
       });
 
       if (!session) {
         return res.status(404).json({ message: 'Sesion no encontrada' });
+      }
+
+      if (req.user.account !== 'ACTIVE' || (req.user.id !== session.userId && !canManageRole(req.user, session.user?.role))) {
+        return res.status(403).json({ message: 'No puedes revocar esta sesión.' });
       }
 
       if (session.revoked) {
@@ -104,8 +110,7 @@ class sessionsController {
         });
       }
 
-      session.revoked = true;
-      await session.save();
+      await models.Sessions.update({ revoked: true }, { where: { id: session.id, userId: session.userId, revoked: false } });
 
       await req.logAction({
         accion: 'Sesion cerrada por administrador',

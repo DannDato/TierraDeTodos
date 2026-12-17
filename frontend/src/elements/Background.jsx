@@ -3,8 +3,8 @@ import mapaImage from "../img/mapa.png";
 
 function Background({
   backgroundImage,
-  overlayColor = "rgba(39, 37, 35, 0.51)",
-  blur = "20px",
+  overlayColor = "#0f0f0f",
+  blur = "7px",
   children,
   className = "",
   ...props
@@ -13,37 +13,32 @@ function Background({
 
   return (
     <section id="inicio" className={`relative ${className}`} {...props}>
-      <img
-        className="pointer-events-none fixed inset-0 z-0 h-full w-full scale-110 object-cover object-center"
-        src={image}
-        alt=""
+      <div
         aria-hidden="true"
-        referrerPolicy="no-referrer"
-        style={{ filter: "blur(" + blur + ")" }}
-        onError={handleError}
-      />
-
-      {/* Overlay */}
-      <div
-        className="fixed inset-0 z-[1] bg-cover p-5"
-        style={{
-          backgroundColor: overlayColor,
-          zIndex: 1,
-        }}
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+        style={{ backgroundColor: overlayColor, "--dashboard-background": overlayColor }}
       >
+        <img
+          key={image}
+          className="absolute inset-0 h-full w-full scale-110 object-cover object-center"
+          src={image}
+          alt=""
+          referrerPolicy="no-referrer"
+          style={{ filter: `blur(${blur})` }}
+          onError={handleError}
+        />
+        <div
+          className="absolute inset-0 [--fade-end:12rem] md:[--fade-end:17rem]"
+          style={{
+            background: "linear-gradient(to bottom, color-mix(in srgb, var(--dashboard-background) 26%, transparent), color-mix(in srgb, var(--dashboard-background) 75%, transparent) calc(var(--fade-end) * .57), var(--dashboard-background) var(--fade-end))",
+          }}
+        />
       </div>
-      <div
-        className="absolute inset-0 z-10 flex items-center justify-center bg-cover p-0 md:p-5"
-        style={{
-          zIndex: 10,
-        }}
-      >
-         {/* max-w-[1000px] */}
+      <div className="absolute inset-0 z-10 flex items-center justify-center bg-cover p-0 md:p-5">
         <div className="z-10 w-full align-middle">
           {children}
         </div>
       </div>
-      <div className="pointer-events-none fixed inset-0 z-[2] bg-gradient-to-t from-black to-transparent" data-aos="fade" data-aos-duration="2000" />
     </section>
   );
 }

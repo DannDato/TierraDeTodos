@@ -14,7 +14,9 @@ const getUserMembership = async (userId, transaction) => models.user_community.f
 class CommunityController {
   async canManage(req, res) {
     try {
-      const canManage = req.user.permissions && req.user.permissions.includes('community.manage');
+      const canManage = req.user.account === 'ACTIVE' && req.user.permissions?.includes('community.manage') && Boolean(await models.Permissions.findOne({
+        where: { key: 'community.manage', active: true }, attributes: ['key']
+      }));
       await req.logAction({
         accion: 'Consulta de permiso de gestion de comunidad',
         apartado: 'Community',
@@ -48,13 +50,13 @@ class CommunityController {
         ]
       });
 
-      const members = userCommunities.map((uc) => {
+      const members = userCommunities.filter(uc => uc.user).map((uc) => {
         const u = uc.user;
         return {
-          id: u.id,
-          username: u.username,
-          role: u.role,
-          isLeader: u.id === community.lider
+          id: u?.id,
+          username: u?.username,
+          role: u?.role,
+          isLeader: u?.id === community.lider
         };
       });
 
@@ -76,38 +78,22 @@ class CommunityController {
   async getMyCommunity(req, res) {
     try {
       const userId = req.user.id;
-      const userCommunity = await models.user_community.findOne({
+      const include = [{
+        model: models.Users,
+        as: 'leader',
+        include: [
+          { model: models.streamer, as: 'streamer' },
+          { model: models.user_profile_images, as: 'profileImages' }
+        ]
+      }];
+      const membership = await models.user_community.findOne({
         where: { userId },
         order: [['joinedAt', 'DESC'], ['id', 'DESC']],
-        include: [
-          {
-            model: models.community,
-            as: 'community',
-            include: [
-              {
-                model: models.Users,
-                as: 'leader',
-                include: [
-                  {
-                    model: models.streamer,
-                    as: 'streamer',
-                  },
-                  {
-                    model: models.user_profile_images,
-                    as: 'profileImages',
-                  }
-                ]
-              }
-            ]
-          }
-        ]
+        include: [{ model: models.community, as: 'community', include }]
       });
+      const c = membership?.community ?? await models.community.findOne({ where: { lider: userId }, include });
+      if (!c) return res.status(200).json({ community: null });
 
-      if (!userCommunity || !userCommunity.community) {
-        return res.status(200).json({ message: 'No tienes comunidad registrada.', community: null });
-      }
-
-      const c = userCommunity.community;
       const leader = c.leader || {};
       const streamer = leader.streamer || {};
       const profileImages = Array.isArray(leader.profileImages) && leader.profileImages.length > 0 ? leader.profileImages[0] : {};
@@ -143,6 +129,7 @@ class CommunityController {
 
       const result = {
         id: c.id,
+        isLeader: Number(c.lider) === Number(userId),
         name: c.name,
         shortname: c.shortname,
         color: c.color,
@@ -214,7 +201,9 @@ class CommunityController {
               SELECT uc.communityId, u.id as userId, u.username, upi.img as profileImage
               FROM user_community uc
               JOIN Users u ON uc.userId = u.id
-              LEFT JOIN user_profile_images upi ON u.id = upi.userId
+              LEFT JOIN user_profile_images upi ON upi.id = (
+                SELECT MAX(img.id) FROM user_profile_images img WHERE img.userId = u.id
+              )
               WHERE uc.communityId IN (:communityIds)
             `,
             {
@@ -301,31 +290,22 @@ class CommunityController {
         return res.status(400).json({ message: 'ID de comunidad invÃ¡lido.' });
       }
 
-      const community = await models.community.findByPk(communityId);
-      if (!community) {
-        return res.status(404).json({ message: 'Comunidad no encontrada.' });
-      }
+      const conflict = await db.transaction(async (transaction) => {
+        await models.Users.findByPk(userId, { attributes: ['id'], transaction, lock: true });
+        if (!await models.community.findByPk(communityId, { transaction, lock: true })) return null;
+        if (await getUserMembership(userId, transaction)) return 'Ya perteneces a una comunidad.';
 
-      const existingMembership = await getUserMembership(userId);
-      if (existingMembership) {
-        return res.status(409).json({ message: 'Ya perteneces a una comunidad.' });
-      }
+        const managed = await models.community.findOne({ where: { lider: userId }, transaction });
+        if (managed) return 'No puedes unirte a otra comunidad porque ya lideras una.';
 
-      const liderMembership = await models.community.findOne({
-        where: { lider: userId }
+        const pending = await models.user_community_request.findOne({ where: { userId, status: 'PENDING' }, transaction });
+        if (pending) return 'Ya tienes una solicitud pendiente de revisión.';
+
+        await models.user_community_request.create({ userId, communityId }, { transaction });
+        return false;
       });
-      if (liderMembership) {
-        return res.status(400).json({ message: 'No puedes unirte a otra comunidad porque eres lÃ­der de una comunidad.' });
-      }
-
-      const existingPendingRequest = await models.user_community_request.findOne({
-        where: { userId, status: 'PENDING' }
-      });
-      if (existingPendingRequest) {
-        return res.status(409).json({ message: 'Ya tienes una solicitud pendiente de revisiÃ³n.' });
-      }
-
-      await models.user_community_request.create({ userId, communityId });
+      if (conflict === null) return res.status(404).json({ message: 'Comunidad no encontrada.' });
+      if (conflict) return res.status(409).json({ message: conflict });
       await req.logAction({
         accion: 'Solicitud de ingreso a comunidad creada',
         apartado: 'Community',
@@ -387,23 +367,11 @@ class CommunityController {
         return res.status(400).json({ message: 'ID de solicitud invÃ¡lido.' });
       }
 
-      const request = await models.user_community_request.findOne({
-        where: {
-          id: requestId,
-          userId,
-          status: 'PENDING'
-        }
-      });
-
-      if (!request) {
-        return res.status(404).json({ message: 'No se encontrÃ³ una solicitud pendiente para cancelar.' });
-      }
-
-      await request.update({
-        status: 'REJECTED',
-        reviewedAt: new Date(),
-        reviewedBy: userId
-      });
+      const [affected] = await models.user_community_request.update(
+        { status: 'REJECTED', reviewedAt: new Date(), reviewedBy: userId },
+        { where: { id: requestId, userId, status: 'PENDING' } }
+      );
+      if (!affected) return res.status(404).json({ message: 'No se encontró una solicitud pendiente para cancelar.' });
 
       await req.logAction({
         accion: 'Solicitud de comunidad cancelada',

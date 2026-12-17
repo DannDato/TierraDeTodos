@@ -1,10 +1,9 @@
-import jwt from 'jsonwebtoken';
 import { models } from '../../models/index.js';
 import { Op } from 'sequelize';
 import generateDeviceHash from '../../utils/generateDeviceHash.js';
 import { verifyAccessCode } from '../../helpers/verifyCodes.js';
 import { generateAccessCode, sendAccessCodeEmail } from '../../helpers/createCodes.js';
-import { CreateSession } from '../../helpers/CreateSession.js';
+import { CreateSession, issueSessionToken } from '../../helpers/CreateSession.js';
 
 class VerifyController {
   verifyAccess = async (req, res) => {
@@ -70,19 +69,12 @@ class VerifyController {
         }
 
         // Código de verificación válido, generar token JWT
-        const token = jwt.sign(
-            {
-                userId: user.id,
-                username: user.username,
-                role: user.role
-            },
-            process.env.JWT_SECRET,
-            { expiresIn: "1d" }
-        );
+        const token = issueSessionToken(user.id);
 
         await CreateSession({
             token,
             userId: user.id,
+            expectedPassword: user.password,
             req
         });
         let jsonResponse={

@@ -4,7 +4,7 @@ const TYPE_MIME_MAP = {
     image: ["image/jpeg", "image/png", "image/webp", "image/gif"]
 };
 
-function uploadsCheck({ type = "image", field = "file", maxSizeMb = 5, allowedMimes } = {}) {
+function uploadsCheck({ type = "image", field = "file", maxSizeMb = 5, allowedMimes, required = true, limits } = {}) {
     const configuredMimes = Array.isArray(allowedMimes) && allowedMimes.length > 0
         ? allowedMimes
         : TYPE_MIME_MAP[type] || [];
@@ -12,6 +12,7 @@ function uploadsCheck({ type = "image", field = "file", maxSizeMb = 5, allowedMi
     const upload = multer({
         storage: multer.memoryStorage(),
         limits: {
+            ...limits,
             fileSize: maxSizeMb * 1024 * 1024,
         },
         fileFilter: (req, file, cb) => {
@@ -47,7 +48,7 @@ function uploadsCheck({ type = "image", field = "file", maxSizeMb = 5, allowedMi
                 return res.status(400).json({ message: error.message || "Archivo inválido" });
             }
 
-            if (!req.file) {
+            if (required && !req.file) {
                 return res.status(400).json({ message: "No se ha proporcionado ningún archivo" });
             }
 

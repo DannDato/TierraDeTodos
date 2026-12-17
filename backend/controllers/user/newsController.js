@@ -1,13 +1,91 @@
+import { randomUUID } from 'node:crypto';
+import { getOwnedR2ImageKey } from '../../helpers/r2ImageKey.js';
 import { db, models } from '../../models/index.js';
 import { LikesValidationError } from '../../models/likes.model.js';
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { Op } from 'sequelize';
 import { NotifyAll } from '../../helpers/notifications.js';
 
+const imageChecks = {
+  'image/jpeg': { extension: 'jpg', valid: bytes => bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])) && bytes.subarray(-2).equals(Buffer.from([255, 217])) },
+  'image/png': { extension: 'png', valid: bytes => bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) && bytes.subarray(-8).equals(Buffer.from('49454e44ae426082', 'hex')) },
+  'image/gif': { extension: 'gif', valid: bytes => ['GIF87a', 'GIF89a'].includes(bytes.toString('ascii', 0, 6)) && bytes.at(-1) === 0x3b },
+  'image/webp': { extension: 'webp', valid: bytes => bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' && bytes.readUInt32LE(4) + 8 === bytes.length },
+};
+
+class NewsError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const newsIdFrom = input => /^[1-9][0-9]{0,9}$/.test(input ?? '') && Number(input) <= 2147483647 ? Number(input) : null;
+const ownsNews = (news, user) => news.reporterId != null && Number(news.reporterId) === Number(user.id);
+
+async function logNews(req, entry) {
+  try {
+    await req.logAction({ apartado: 'News', userId: req.user?.id, username: req.user?.username, type: 'info', ...entry });
+  } catch (error) {
+    console.warn('No se pudo guardar el registro de noticias:', error.name);
+  }
+}
+
+function replyError(res, error) {
+  if (error instanceof NewsError || error instanceof LikesValidationError) {
+    return res.status(error.status ?? error.statusCode).json({ message: error.message });
+  }
+  console.error('Error de noticias:', error.name);
+  return res.status(500).json({ message: 'No se pudo completar la operación de noticias.' });
+}
+
+function readFields(body, current = {}) {
+  const read = (field, fallback = '') => {
+    const value = body?.[field] ?? current[field] ?? fallback;
+    if (typeof value !== 'string') throw new NewsError(400, 'Los datos de la noticia no son válidos.');
+    return value.trim();
+  };
+  const title = read('title');
+  const type = read('type', 'NOTICIA').toUpperCase();
+  const fecha = read('fecha');
+  const description = read('description');
+  const note = read('note');
+  const date = new Date(fecha + 'T00:00:00Z');
+  if (!title || !description) throw new NewsError(400, 'El título y la descripción son obligatorios.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha.slice(0, 4) < '1000'
+    || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== fecha) {
+    throw new NewsError(400, 'Selecciona una fecha válida.');
+  }
+  if (title.length > 255 || type.length > 100 || Buffer.byteLength(description) > 65535 || Buffer.byteLength(note) > 65535) {
+    throw new NewsError(400, 'El título, tipo, descripción o nota supera la longitud permitida.');
+  }
+  return { title, type, fecha, description, note: note || null };
+}
+
+async function requireNewsType(type, transaction) {
+  const entry = await models.catalog.findOne({
+    where: { category: 'news_type', key: type, active: 'YES' },
+    transaction, lock: transaction.LOCK.SHARE,
+  });
+  if (!entry) throw new NewsError(400, 'El tipo de noticia no está disponible.');
+}
+
+async function getLockedNews(newsId, transaction) {
+  const row = await models.news.findByPk(newsId, { transaction, lock: transaction.LOCK.UPDATE });
+  if (!row) throw new NewsError(404, 'Noticia no encontrada.');
+  return row;
+}
+
+function newsResponse(row, user) {
+  const { reporterId, ...fields } = row.toJSON();
+  return { ...fields, isAuthor: ownsNews(row, user) };
+}
+
 class NewsController {
   s3 = () => {
     return new S3Client({
       region: 'auto',
+      requestChecksumCalculation: 'WHEN_REQUIRED',
       endpoint: process.env.R2_ENDPOINT,
       credentials: {
         accessKeyId: process.env.R2_ACCESS_KEY,
@@ -16,12 +94,18 @@ class NewsController {
     });
   };
 
-  getPublicBase = () => {
-    if (process.env.R2_PUBLIC_URL) {
-      return process.env.R2_PUBLIC_URL.replace(/\/$/, '');
+  async deleteNewsImage(url, newsId) {
+    const key = getOwnedR2ImageKey(url, { folder: 'news', ownerId: newsId, stem: 'news' });
+    if (!key) return;
+    const client = this.s3();
+    try {
+      await client.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }), { abortSignal: AbortSignal.timeout(8000) });
+    } catch (error) {
+      console.warn('No se pudo borrar la imagen anterior de la noticia %s: %s', newsId, error.name);
+    } finally {
+      client.destroy();
     }
-    return `${process.env.R2_ENDPOINT}/${process.env.R2_BUCKET}`.replace(/\/$/, '');
-  };
+  }
 
   getNews = async (req, res) => {
     try {
@@ -62,7 +146,7 @@ class NewsController {
       }
 
       const parsedNews = rows.map((row) => {
-        const plain = row.toJSON();
+        const plain = newsResponse(row, req.user);
         const usersWhoLiked = likesByNewsId.get(plain.id) || [];
         const likesCount = usersWhoLiked.length;
         const likedByCurrentUser = currentUserId ? usersWhoLiked.includes(currentUserId) : false;
@@ -91,6 +175,23 @@ class NewsController {
     }
   };
 
+  getNewsById = async (req, res) => {
+    const id = newsIdFrom(req.params.id);
+    if (!id) return res.status(400).json({ message: 'ID de noticia inválido.' });
+    try {
+      const row = await models.news.findByPk(id);
+      if (!row) return res.status(404).json({ message: 'Noticia no encontrada.' });
+      const where = { targetType: 'news', targetId: id };
+      const [likesCount, likedByCurrentUser] = await Promise.all([
+        models.likes.count({ where }),
+        models.likes.count({ where: { ...where, userId: req.user.id } }),
+      ]);
+      return res.json({ news: { ...newsResponse(row, req.user), likesCount, likedByCurrentUser: likedByCurrentUser > 0 } });
+    } catch (error) {
+      return replyError(res, error);
+    }
+  };
+
   getNewsTypes = async (req, res) => {
     try {
       const types = await models.catalog.findAll({
@@ -113,261 +214,142 @@ class NewsController {
     }
   };
 
-  createNews = async (req, res) => {
-    const tx = await db.transaction();
+  storeImage = async (file, newsId) => {
+    const format = imageChecks[file.mimetype];
+    if (!format || file.buffer.length < 12 || !format.valid(file.buffer)) {
+      throw new NewsError(400, 'El contenido de la imagen no coincide con su formato.');
+    }
+    const base = process.env.R2_PUBLIC_URL?.replace(/\/+$/, '');
+    const publicUrl = base && URL.parse(base);
+    if (publicUrl?.protocol !== 'https:' || !process.env.R2_ENDPOINT || !process.env.R2_BUCKET
+      || !process.env.R2_ACCESS_KEY || !process.env.R2_SECRET_KEY) {
+      throw new NewsError(503, 'El almacenamiento de imágenes no está configurado.');
+    }
+    const folder = process.env.R2_FOLDER || 'tdt3';
+    const key = `${folder}/news/${newsId}/news_${randomUUID()}.${format.extension}`;
+    const url = `${base}/${key}`;
+    if (url.length > 255) throw new NewsError(503, 'La URL del almacenamiento de imágenes es demasiado larga.');
+    const client = this.s3();
     try {
-      const title = String(req.body?.title || '').trim();
-      const type = String(req.body?.type || 'NOTICIA').trim().toUpperCase();
-      const fecha = String(req.body?.fecha || '').trim();
-      const description = String(req.body?.description || '').trim();
-      const image = String(req.body?.image || '').trim();
-      const note = String(req.body?.note || '').trim();
-      const reporterInput = String(req.body?.Reporter || '').trim();
+      await client.send(new PutObjectCommand({
+        Bucket: process.env.R2_BUCKET, Key: key, Body: file.buffer, ContentType: file.mimetype,
+      }), { abortSignal: AbortSignal.timeout(12_000) });
+    } catch (error) {
+      await this.deleteNewsImage(url, newsId);
+      console.warn('Error al subir portada a R2:', error.name);
+      throw new NewsError(502, 'No se pudo subir la imagen. Intenta de nuevo.');
+    } finally {
+      client.destroy();
+    }
+    return url;
+  };
 
-      if (!title || !description || !fecha) {
-        await tx.rollback();
-        return res.status(400).json({ message: 'TÃ­tulo, fecha y descripciÃ³n son obligatorios.' });
+  createNews = async (req, res) => {
+    let uploaded;
+    let newsId;
+    let row;
+    try {
+      const fields = readFields(req.body);
+      const image = req.body?.image ?? '';
+      const url = typeof image === 'string' && image ? URL.parse(image) : null;
+      if (image !== '' && (!url || image.length > 255 || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)) {
+        throw new NewsError(400, 'Usa una URL de imagen HTTP o HTTPS válida.');
       }
-
-      const typeExists = await models.catalog.findOne({ where: { category: 'news_type', key: type, active: 'YES' } });
-      if (!typeExists) {
-        await tx.rollback();
-        return res.status(400).json({ message: 'El tipo de noticia no es vÃ¡lido.' });
-      }
-
-      const newsCreated = await models.news.create({
-        title,
-        type,
-        fecha,
-        description,
-        image: image || null,
-        note: note || null,
-        Reporter: reporterInput || req.user?.username || 'Sistema'
-      }, { transaction: tx });
-
-      await tx.commit();
-
-      await req.logAction({
-        accion: 'Noticia creada correctamente',
-        apartado: 'News',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `newsId=${newsCreated.id}; type=${type}; title=${title}`,
-        type: 'info'
-      });
-
-      await NotifyAll({ key: `NEWS_PUBLISHED:${newsCreated.id}`, type: 'NEWS', category: 'news', title: 'Nueva noticia publicada', message: newsCreated.title, priority: 'NORMAL', entityType: 'NEWS', entityId: newsCreated.id, actionTarget: `/news?open=${newsCreated.id}`, icon: 'Newspaper', metadata: { newsType: type } }, req);
-
-      return res.status(201).json({
-        message: 'Noticia creada correctamente.',
-        news: newsCreated
+      row = await db.transaction(async transaction => {
+        await requireNewsType(fields.type, transaction);
+        const created = await models.news.create({
+          ...fields, image: url?.href ?? null, Reporter: req.user.username, reporterId: req.user.id,
+        }, { transaction });
+        newsId = created.id;
+        if (req.file) {
+          uploaded = await this.storeImage(req.file, newsId);
+          await created.update({ image: uploaded }, { transaction });
+        }
+        return created;
       });
     } catch (error) {
-      await tx.rollback();
-      return res.status(500).json({ message: 'Error interno del servidor' });
+      if (uploaded) await this.deleteNewsImage(uploaded, newsId);
+      return replyError(res, error);
     }
+
+    await logNews(req, { accion: 'Noticia creada correctamente', valor: `newsId=${row.id}` });
+    try {
+      await db.transaction(async transaction => {
+        const published = await models.news.findByPk(row.id, { transaction, lock: true });
+        if (!published) return;
+        await NotifyAll({ key: `NEWS_PUBLISHED:${row.id}`, type: 'NEWS', category: 'news', title: 'Nueva noticia publicada',
+          message: published.title, priority: 'NORMAL', entityType: 'NEWS', entityId: row.id,
+          actionTarget: `/news?open=${row.id}`, icon: 'Newspaper', metadata: { newsType: published.type } }, req, transaction);
+      });
+    } catch (error) {
+      console.warn('No se pudo enviar la notificación de la noticia %s: %s', row.id, error.name);
+    }
+    return res.status(201).json({ message: 'Noticia creada correctamente.', news: newsResponse(row, req.user) });
   };
 
   updateNews = async (req, res) => {
+    const newsId = newsIdFrom(req.params.id);
+    if (!newsId) return res.status(400).json({ message: 'ID de noticia inválido.' });
+
+    let uploaded;
+    let result;
     try {
-      const newsId = Number(req.params.id);
-      if (!newsId) {
-        return res.status(400).json({ message: 'ID de noticia invÃ¡lido.' });
-      }
-
-      const row = await models.news.findByPk(newsId);
-      if (!row) {
-        return res.status(404).json({ message: 'Noticia no encontrada.' });
-      }
-
-      const username = String(req.user?.username || '').trim();
-      if (!username || String(row.Reporter || '').trim() !== username) {
-        return res.status(403).json({ message: 'Solo el autor puede editar esta noticia.' });
-      }
-
-      const title = String(req.body?.title ?? row.title).trim();
-      const type = String(req.body?.type ?? row.type).trim().toUpperCase();
-      const fecha = String(req.body?.fecha ?? row.fecha).trim();
-      const description = String(req.body?.description ?? row.description).trim();
-      const note = String(req.body?.note ?? row.note ?? '').trim();
-
-      if (!title || !description || !fecha) {
-        return res.status(400).json({ message: 'TÃ­tulo, fecha y descripciÃ³n son obligatorios.' });
-      }
-
-      const typeExists = await models.catalog.findOne({ where: { category: 'news_type', key: type, active: 'YES' } });
-      if (!typeExists) {
-        return res.status(400).json({ message: 'El tipo de noticia no es vÃ¡lido.' });
-      }
-
-      row.title = title;
-      row.type = type;
-      row.fecha = fecha;
-      row.description = description;
-      row.note = note || null;
-      await row.save();
-
-      await req.logAction({
-        accion: 'Noticia actualizada correctamente',
-        apartado: 'News',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `newsId=${row.id}; type=${type}; title=${title}`,
-        type: 'info'
-      });
-
-      return res.status(200).json({
-        message: 'Noticia actualizada correctamente.',
-        news: row,
-      });
-    } catch (_error) {
-      return res.status(500).json({ message: 'Error interno del servidor' });
-    }
-  };
-
-  uploadNewsImage = async (req, res) => {
-    try {
-      const newsId = Number(req.params.id);
-      if (!newsId) {
-        return res.status(400).json({ message: 'ID de noticia invÃ¡lido.' });
-      }
-
-      const row = await models.news.findByPk(newsId);
-      if (!row) {
-        return res.status(404).json({ message: 'Noticia no encontrada.' });
-      }
-
-      const username = String(req.user?.username || '').trim();
-      if (!username || String(row.Reporter || '').trim() !== username) {
-        return res.status(403).json({ message: 'Solo el autor puede cambiar la imagen de esta noticia.' });
-      }
-
-      const file = req.file;
-      if (!file) {
-        return res.status(400).json({ message: 'No se recibiÃ³ ninguna imagen.' });
-      }
-
-      if (!process.env.R2_ENDPOINT || !process.env.R2_BUCKET || !process.env.R2_ACCESS_KEY || !process.env.R2_SECRET_KEY) {
-        await req.logAction({
-          accion: 'Carga de imagen de noticia sin almacenamiento configurado',
-          apartado: 'News',
-          userId: req.user?.id,
-          username: req.user?.username,
-          valor: `newsId=${row.id}`,
-          type: 'error'
-        });
-        return res.status(503).json({ message: 'El almacenamiento de imágenes no está configurado.' });
-      }
-
-      const extByMime = {
-        'image/jpeg': 'jpg',
-        'image/png': 'png',
-        'image/webp': 'webp',
-        'image/gif': 'gif'
-      };
-
-      const extension = extByMime[file.mimetype] || 'webp';
-      const folder = process.env.R2_FOLDER || 'tdt3';
-      const key = `${folder}/news/${row.id}/news_${Date.now()}.${extension}`;
-
-      await this.s3().send(new PutObjectCommand({
-        Bucket: process.env.R2_BUCKET,
-        Key: key,
-        Body: file.buffer,
-        ContentType: file.mimetype,
-      }));
-
-      const publicBase = this.getPublicBase();
-      const imageUrl = `${publicBase}/${key}`;
-
-      const oldImage = String(row.image || '');
-      if (oldImage && oldImage.startsWith(`${publicBase}/`)) {
-        const oldKey = oldImage.slice(publicBase.length + 1);
-        if (oldKey) {
-          await this.s3().send(new DeleteObjectCommand({
-            Bucket: process.env.R2_BUCKET,
-            Key: oldKey,
-          }));
-        }
-      }
-
-      row.image = imageUrl;
-      await row.save();
-
-      await req.logAction({
-        accion: 'Imagen de noticia actualizada',
-        apartado: 'News',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `newsId=${row.id}; key=${key}`,
-        type: 'info'
-      });
-
-      return res.status(200).json({
-        message: 'Imagen de noticia actualizada.',
-        news: row,
+      result = await db.transaction(async transaction => {
+        const current = await getLockedNews(newsId, transaction);
+        if (!ownsNews(current, req.user)) throw new NewsError(403, 'Solo el autor puede editar esta noticia.');
+        const fields = readFields(req.body, current);
+        if (fields.type !== current.type) await requireNewsType(fields.type, transaction);
+        const previous = current.image;
+        if (req.file) uploaded = await this.storeImage(req.file, newsId);
+        await current.update({
+          ...fields, reporterId: req.user.id, Reporter: req.user.username,
+          ...(uploaded ? { image: uploaded } : {}),
+        }, { transaction });
+        return { row: current, previous };
       });
     } catch (error) {
-      await req.logAction({
-        accion: 'Error al actualizar imagen de noticia',
-        apartado: 'News',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: error.message,
-        type: 'error'
-      });
-      return res.status(500).json({ message: 'No se pudo subir la imagen de la noticia.' });
+      if (uploaded) await this.deleteNewsImage(uploaded, newsId);
+      return replyError(res, error);
     }
+    if (uploaded) await this.deleteNewsImage(result.previous, newsId);
+    await logNews(req, { accion: 'Noticia actualizada correctamente', valor: `newsId=${newsId}` });
+    return res.json({ message: 'Noticia actualizada correctamente.', news: newsResponse(result.row, req.user) });
   };
 
   deleteNews = async (req, res) => {
+    const newsId = newsIdFrom(req.params.id);
+    if (!newsId) return res.status(400).json({ message: 'ID de noticia inválido.' });
+
     try {
-      const newsId = Number(req.params.id);
-      if (!newsId) {
-        return res.status(400).json({ message: 'ID de noticia invalido.' });
-      }
-
-      const row = await models.news.findByPk(newsId);
-      if (!row) {
-        return res.status(404).json({ message: 'Noticia no encontrada.' });
-      }
-
-      const publicBase = this.getPublicBase();
-      const oldImage = String(row.image || '');
-      if (oldImage && oldImage.startsWith(`${publicBase}/`)) {
-        const oldKey = oldImage.slice(publicBase.length + 1);
-        if (oldKey) {
-          await this.s3().send(new DeleteObjectCommand({
-            Bucket: process.env.R2_BUCKET,
-            Key: oldKey,
-          }));
+      const row = await db.transaction(async transaction => {
+        const current = await getLockedNews(newsId, transaction);
+        const comments = await models.news_comments.findAll({ attributes: ['id'], where: { newsId }, transaction });
+        if (comments.length) {
+          await models.likes.destroy({
+            where: { targetType: 'news_comment', targetId: { [Op.in]: comments.map(comment => comment.id) } }, transaction,
+          });
+          await models.news_comments.destroy({ where: { newsId }, transaction });
         }
-      }
-
-      await row.destroy();
-
-      await req.logAction({
-        accion: 'Noticia eliminada correctamente',
-        apartado: 'News',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `newsId=${newsId}`,
-        type: 'info'
+        await models.likes.destroy({ where: { targetType: 'news', targetId: newsId }, transaction });
+        await models.Notifications.update({ isActive: false }, {
+          where: { entityType: 'NEWS', entityId: newsId }, transaction,
+        });
+        await current.destroy({ transaction });
+        return current;
       });
-
-      return res.status(200).json({
-        message: 'Noticia eliminada correctamente.'
-      });
-    } catch (_error) {
-      return res.status(500).json({ message: 'Error interno del servidor' });
+      await this.deleteNewsImage(row.image, newsId);
+      await logNews(req, { accion: 'Noticia eliminada correctamente', valor: `newsId=${newsId}` });
+      return res.json({ message: 'Noticia eliminada correctamente.' });
+    } catch (error) {
+      return replyError(res, error);
     }
   };
 
   getNewsComments = async (req, res) => {
     try {
-      const newsId = Number(req.params.id);
+      const newsId = newsIdFrom(req.params.id);
       if (!newsId) {
-        return res.status(400).json({ message: 'ID de noticia invalido.' });
+        return res.status(400).json({ message: 'ID de noticia inválido.' });
       }
 
       const targetNews = await models.news.findByPk(newsId, { attributes: ['id'] });
@@ -436,224 +418,62 @@ class NewsController {
   };
 
   createNewsComment = async (req, res) => {
+    const newsId = newsIdFrom(req.params.id);
+    if (!newsId) return res.status(400).json({ message: 'ID de noticia inválido.' });
+    const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
+    if (!comment || comment.length > 1000) return res.status(400).json({ message: 'Escribe un comentario de 1 a 1000 caracteres.' });
+
     try {
-      const newsId = Number(req.params.id);
-      if (!newsId) {
-        return res.status(400).json({ message: 'ID de noticia invalido.' });
-      }
-
-      const commentText = String(req.body?.comment || '').trim();
-      if (!commentText) {
-        return res.status(400).json({ message: 'El comentario no puede estar vacio.' });
-      }
-
-      if (commentText.length > 1000) {
-        return res.status(400).json({ message: 'El comentario supera el limite de 1000 caracteres.' });
-      }
-
-      const targetNews = await models.news.findByPk(newsId, { attributes: ['id'] });
-      if (!targetNews) {
-        return res.status(404).json({ message: 'Noticia no encontrada.' });
-      }
-
-      const userId = Number(req.user?.id);
-      if (!userId) {
-        return res.status(401).json({ message: 'Sesion invalida.' });
-      }
-
-      const created = await models.news_comments.create({
-        newsId,
-        userId,
-        comment: commentText,
+      const userId = req.user.id;
+      const avatar = await models.user_profile_images.findOne({
+        attributes: ['img'], where: { userId }, order: [['id', 'DESC']],
       });
-
-      const [avatarRow] = await db.query(
-        `
-          SELECT upi.img AS avatarUrl
-          FROM user_profile_images upi
-          WHERE upi.userId = :userId
-          ORDER BY upi.id DESC
-          LIMIT 1
-        `,
-        {
-          replacements: { userId },
-          type: db.QueryTypes.SELECT
-        }
-      );
-
-      await req.logAction({
-        accion: 'Comentario de noticia creado',
-        apartado: 'News',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `newsId=${newsId}; commentId=${created.id}`,
-        type: 'info'
+      const created = await db.transaction(async transaction => {
+        await getLockedNews(newsId, transaction);
+        return models.news_comments.create({ newsId, userId, comment }, { transaction });
       });
-
+      await logNews(req, { accion: 'Comentario de noticia creado', valor: `newsId=${newsId}; commentId=${created.id}` });
       return res.status(201).json({
         message: 'Comentario publicado correctamente.',
         comment: {
-          id: created.id,
-          comment: created.comment,
-          createdAt: created.createdAt,
-          updatedAt: created.updatedAt,
-          userId,
-          username: String(req.user?.username || 'Usuario'),
-          avatarUrl: avatarRow?.avatarUrl || null,
-          likesCount: 0,
-          likedByCurrentUser: false,
-        }
+          id: created.id, comment, createdAt: created.createdAt, updatedAt: created.updatedAt,
+          userId, username: req.user.username, avatarUrl: avatar?.img ?? null, likesCount: 0, likedByCurrentUser: false,
+        },
       });
-    } catch (_error) {
-      return res.status(500).json({ message: 'Error interno del servidor' });
+    } catch (error) {
+      return replyError(res, error);
     }
   };
 
-  toggleNewsLike = async (req, res) => {
-    const tx = await db.transaction();
+  toggleNewsLike = (req, res) => this.toggleLike(req, res, 'news');
+
+  toggleCommentLike = (req, res) => this.toggleLike(req, res, 'news_comment');
+
+  async toggleLike(req, res, targetType) {
+    const newsId = newsIdFrom(req.params.id);
+    const onComment = targetType === 'news_comment';
+    const targetId = onComment ? newsIdFrom(req.params.commentId) : newsId;
+    if (!newsId || !targetId) return res.status(400).json({ message: 'ID inválido.' });
+
     try {
-      const newsId = Number(req.params.id);
-      if (!newsId) {
-        await tx.rollback();
-        return res.status(400).json({ message: 'ID de noticia invalido.' });
-      }
-
-      const userId = req.user?.id;
-      if (!userId) {
-        await tx.rollback();
-        return res.status(401).json({ message: 'Usuario no autenticado.' });
-      }
-
-      const targetNews = await models.news.findByPk(newsId, {
-        attributes: ['id'],
-        transaction: tx,
-        lock: tx.LOCK.UPDATE
-      });
-
-      if (!targetNews) {
-        await tx.rollback();
-        return res.status(404).json({ message: 'Noticia no encontrada.' });
-      }
-
-      const likeRow = await models.likes.findOne({
-        where: { targetType: 'news', targetId: newsId, userId },
-        transaction: tx,
-        lock: tx.LOCK.UPDATE
-      });
-
-      const currentlyLiked = Boolean(likeRow);
-      const nextLiked = !currentlyLiked;
-
-      if (nextLiked) {
-        if (!likeRow) {
-          await models.likes.create({ targetType: 'news', targetId: newsId, userId }, { transaction: tx });
+      const result = await db.transaction(async transaction => {
+        await getLockedNews(newsId, transaction);
+        if (onComment && !await models.news_comments.findOne({ where: { id: targetId, newsId }, transaction })) {
+          throw new NewsError(404, 'Comentario no encontrado.');
         }
-      } else {
-        if (likeRow) {
-          await likeRow.destroy({ transaction: tx });
-        }
-      }
-
-      // Contar likes actuales
-      const likesCount = await models.likes.count({ where: { targetType: 'news', targetId: newsId }, transaction: tx });
-
-      await tx.commit();
-
-      await req.logAction({
-        accion: nextLiked ? 'Like agregado a noticia' : 'Like removido de noticia',
-        apartado: 'News',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `newsId=${newsId}; likesCount=${likesCount}`,
-        type: 'info'
+        const where = { targetType, targetId, userId: req.user.id };
+        const like = await models.likes.findOne({ where, transaction });
+        if (like) await like.destroy({ transaction });
+        else await models.likes.create(where, { transaction });
+        const likesCount = await models.likes.count({ where: { targetType, targetId }, transaction });
+        return { liked: !like, likesCount };
       });
-
-      return res.status(200).json({
-        newsId,
-        liked: nextLiked,
-        likesCount
-      });
-    } catch (_error) {
-      await tx.rollback();
-      if (_error instanceof LikesValidationError) {
-        return res.status(400).json({ message: _error.message });
-      }
-      return res.status(500).json({ message: 'Error interno del servidor' });
+      return res.json(onComment ? { commentId: targetId, ...result } : { newsId, ...result });
+    } catch (error) {
+      return replyError(res, error);
     }
-  };
+  }
 
-  toggleCommentLike = async (req, res) => {
-    const tx = await db.transaction();
-    try {
-      const newsId = Number(req.params.id);
-      const commentId = Number(req.params.commentId);
-      if (!newsId || !commentId) {
-        await tx.rollback();
-        return res.status(400).json({ message: 'ID invalido.' });
-      }
-
-      const userId = req.user?.id;
-      if (!userId) {
-        await tx.rollback();
-        return res.status(401).json({ message: 'Usuario no autenticado.' });
-      }
-
-      const commentRow = await models.news_comments.findOne({
-        where: { id: commentId, newsId },
-        attributes: ['id'],
-        transaction: tx,
-        lock: tx.LOCK.UPDATE
-      });
-
-      if (!commentRow) {
-        await tx.rollback();
-        return res.status(404).json({ message: 'Comentario no encontrado.' });
-      }
-
-      const likeRow = await models.likes.findOne({
-        where: { targetType: 'news_comment', targetId: commentId, userId },
-        transaction: tx,
-        lock: tx.LOCK.UPDATE
-      });
-
-      const currentlyLiked = Boolean(likeRow);
-      const nextLiked = !currentlyLiked;
-
-      if (nextLiked) {
-        if (!likeRow) {
-          await models.likes.create({ targetType: 'news_comment', targetId: commentId, userId }, { transaction: tx });
-        }
-      } else {
-        if (likeRow) {
-          await likeRow.destroy({ transaction: tx });
-        }
-      }
-
-      const likesCount = await models.likes.count({
-        where: { targetType: 'news_comment', targetId: commentId },
-        transaction: tx
-      });
-
-      await tx.commit();
-
-      await req.logAction({
-        accion: nextLiked ? 'Like agregado a comentario de noticia' : 'Like removido de comentario de noticia',
-        apartado: 'News',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `newsId=${newsId}; commentId=${commentId}; likesCount=${likesCount}`,
-        type: 'info'
-      });
-
-      return res.status(200).json({ commentId, liked: nextLiked, likesCount });
-    } catch (_error) {
-      await tx.rollback();
-      if (_error instanceof LikesValidationError) {
-        return res.status(400).json({ message: _error.message });
-      }
-      return res.status(500).json({ message: 'Error interno del servidor' });
-    }
-  };
 }
 
 const ctrlNews = new NewsController();

@@ -21,7 +21,7 @@ async function authorize(req, res) {
     provider,
     mode,
     userId: req.user.id,
-    result: Buffer.from(challenge, 'base64url').toString('hex'),
+    result: JSON.stringify({ challenge: Buffer.from(challenge, 'base64url').toString('hex'), sessionId: req.session.id }),
     expiresAt: new Date(Date.now() + lifetime),
     used: false,
   });
@@ -36,7 +36,6 @@ async function exchange(req, res) {
 
   const where = {
     stateHash: digest(code, 'hex'),
-    result: digest(verifier, 'hex'),
     provider,
     mode,
     used: false,
@@ -44,8 +43,17 @@ async function exchange(req, res) {
   };
   const record = await models.OAuthStates.findOne({ where });
   if (!record) return res.status(401).json({ message: 'El acceso web caducó o ya se utilizó.' });
+  let authorization;
+  try { authorization = JSON.parse(record.result); } catch { authorization = null; }
+  if (!Number.isSafeInteger(authorization?.sessionId) || authorization.challenge !== digest(verifier, 'hex')) {
+    return res.status(401).json({ message: 'La autorización web ya no está disponible.' });
+  }
+  const sourceSession = await models.Sessions.findOne({
+    where: { id: authorization.sessionId, userId: record.userId, revoked: false, expiresAt: { [Op.gt]: new Date() } },
+  });
+  if (!sourceSession) return res.status(401).json({ message: 'La sesión web ya se cerró.' });
 
-  const [consumed] = await models.OAuthStates.update({ used: true }, { where: { ...where, id: record.id, expiresAt: { [Op.gt]: new Date() } } });
+  const [consumed] = await models.OAuthStates.update({ used: true }, { where: { ...where, id: record.id, result: record.result, expiresAt: { [Op.gt]: new Date() } } });
   if (consumed !== 1) return res.status(401).json({ message: 'El acceso web ya se utilizó.' });
 
   const user = await models.Users.findByPk(record.userId);
@@ -57,7 +65,13 @@ async function exchange(req, res) {
   }
   if (device.type !== 'authorized') return res.status(device.status).json(device.response);
 
-  const token = await ctrlGoogleAuth.createTdtSession({ user, req });
+  let token;
+  try {
+    token = await ctrlGoogleAuth.createTdtSession({ user, req, sourceSessionId: sourceSession.id });
+  } catch (error) {
+    if (error.status === 401) return res.status(401).json({ message: error.message });
+    throw error;
+  }
   return res.json({ token, user: { username: user.username } });
 }
 

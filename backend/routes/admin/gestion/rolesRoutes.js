@@ -11,7 +11,7 @@ router.post('/roles', verifyToken, checkPermissions(['roles.gest']), ctrlRoles.c
 router.put('/roles/:id', verifyToken, checkPermissions(['roles.edit']), ctrlRoles.updateRole);
 router.delete('/roles/:id', verifyToken, checkPermissions(['roles.remove']), ctrlRoles.deleteRole);
 router.get('/roles/:id/permissions', verifyToken, checkPermissions(['roles.view']), ctrlRoles.getRolePermissions);
-router.patch('/roles/:id/permissions', verifyToken, checkPermissions(['roles.edit']), ctrlRoles.updateRolePermissions);
+router.patch('/roles/:id/permissions', verifyToken, checkPermissions(['roles.edit']), checkPermissions(['permissions.edit']), ctrlRoles.updateRolePermissions);
 
 export default router;
 

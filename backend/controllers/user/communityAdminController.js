@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { models, db } from '../../models/index.js';
 import handleError from '../../handlers/handleError.js';
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { communityAssetUrl, communityAssetFolder, communityImageExtension, deleteCommunityAsset, isOwnedAsset } from '../../helpers/communityAssets.js';
 
 const ALLOWED_FLAG_PATTERNS = new Set([
   'horizontal', 'vertical', 'diagonal', 'diagonal-reverse', 'cross', 'x', 'circle', 'quartered', 'solid'
@@ -19,16 +21,6 @@ const validateBannerFields = ({ flag_pattern, text_color }) => {
   return null;
 };
 
-const isOwnedEmblemUrl = (value, communityId) => {
-  if (!value) return true;
-  const publicBase = (process.env.R2_PUBLIC_URL || '').replace(/\/$/, '');
-  const folder = process.env.R2_FOLDER || 'tdt-system';
-  if (!publicBase) return false;
-
-  return value.startsWith(`${publicBase}/${folder}/communities/${communityId}/emblem_`)
-    && value.endsWith('.png');
-};
-
 const getManagedCommunity = async (userId) => models.community.findOne({
   where: { lider: userId },
 });
@@ -37,32 +29,6 @@ const getUserMembership = async (userId, transaction) => models.user_community.f
   where: { userId },
   transaction,
 });
-
-const deleteS3Object = async (fileUrl) => {
-  if (!fileUrl) return;
-
-  try {
-    const s3 = new S3Client({
-      region: 'auto',
-      endpoint: process.env.R2_ENDPOINT,
-      credentials: {
-        accessKeyId: process.env.R2_ACCESS_KEY,
-        secretAccessKey: process.env.R2_SECRET_KEY,
-      },
-    });
-
-    const urlObj = new URL(fileUrl);
-    const pathname = urlObj.pathname;
-    const key = pathname.startsWith('/') ? pathname.slice(1) : pathname;
-
-    await s3.send(new DeleteObjectCommand({
-      Bucket: process.env.R2_BUCKET,
-      Key: key,
-    }));
-  } catch (error) {
-    console.error(`Error deleting S3 object (${fileUrl}):`, error.message);
-  }
-};
 
 class CommunityAdminController {
   async getManageRequests(req, res) {
@@ -138,6 +104,14 @@ class CommunityAdminController {
       }
 
       await db.transaction(async (transaction) => {
+        await models.Users.findByPk(request.userId, { attributes: ['id'], transaction, lock: true });
+        if (!await models.community.findByPk(community.id, { transaction, lock: true })) {
+          throw new Error('La solicitud ya fue procesada o cancelada.');
+        }
+        const pending = await models.user_community_request.findOne({
+          where: { id: request.id, communityId: community.id, status: 'PENDING' }, transaction, lock: true
+        });
+        if (!pending) throw new Error('La solicitud ya fue procesada o cancelada.');
         const userMembership = await getUserMembership(request.userId, transaction);
         if (userMembership && Number(userMembership.communityId) !== Number(community.id)) {
           throw new Error('El usuario ya pertenece a otra comunidad.');
@@ -162,7 +136,7 @@ class CommunityAdminController {
           );
         }
 
-        await request.update({
+        await pending.update({
           status: 'APPROVED',
           reviewedAt: new Date(),
           reviewedBy: reviewerId
@@ -181,7 +155,8 @@ class CommunityAdminController {
       return res.status(200).json({ message: 'Solicitud aprobada correctamente.' });
     } catch (error) {
       if (
-        error?.message === 'El usuario ya pertenece a otra comunidad.'
+        error?.message === 'La solicitud ya fue procesada o cancelada.'
+        || error?.message === 'El usuario ya pertenece a otra comunidad.'
         || error?.message === 'No se puede aprobar la solicitud porque el usuario lidera otra comunidad.'
       ) {
         return res.status(409).json({ message: error.message });
@@ -200,25 +175,11 @@ class CommunityAdminController {
         return res.status(404).json({ message: 'No tienes comunidad registrada.' });
       }
 
-      const request = await models.user_community_request.findOne({
-        where: {
-          id: requestId,
-          communityId: community.id,
-          status: 'PENDING'
-        }
-      });
-
-      if (!request) {
-        return res.status(404).json({ message: 'La solicitud no existe o ya fue procesada.' });
-      }
-
-      await db.transaction(async (transaction) => {
-        await request.update({
-          status: 'REJECTED',
-          reviewedAt: new Date(),
-          reviewedBy: reviewerId
-        }, { transaction });
-      });
+      const [affected] = await models.user_community_request.update(
+        { status: 'REJECTED', reviewedAt: new Date(), reviewedBy: reviewerId },
+        { where: { id: requestId, communityId: community.id, status: 'PENDING' } }
+      );
+      if (!affected) return res.status(404).json({ message: 'La solicitud no existe o ya fue procesada.' });
 
       await req.logAction({
         accion: 'Solicitud de comunidad rechazada',
@@ -285,8 +246,9 @@ class CommunityAdminController {
   async create(req, res) {
     try {
       const userId = req.user.id;
-      const { platform, streamerUsername, streamerLink, streamerImage, communityName, shortname, color, color2, description, logo_url } = req.body;
+      const { platform, streamerUsername, streamerLink, communityName, shortname, color, color2, description, logo_url } = req.body;
       const bannerFields = normalizeBannerFields(req.body);
+      const removeEmblem = req.body.emblem_url === null || (!Object.hasOwn(req.body, "emblem_url") && req.body.emblemUrl === null);
 
       if (!communityName || typeof communityName !== 'string' || communityName.trim().length === 0 || communityName.length > 100) {
         return res.status(400).json({ message: 'Nombre de comunidad invÃ¡lido (mÃ¡ximo 100 caracteres).' });
@@ -306,107 +268,80 @@ class CommunityAdminController {
       const bannerValidation = validateBannerFields(bannerFields);
       if (bannerValidation) return res.status(400).json({ message: bannerValidation });
 
-      const existingMembership = await getUserMembership(userId);
-      let community = await models.community.findOne({ where: { lider: userId } });
+      const result = await db.transaction(async (transaction) => {
+        await models.Users.findByPk(userId, { attributes: ['id'], transaction, lock: true });
+        const existingMembership = await getUserMembership(userId, transaction);
+        let community = await models.community.findOne({ where: { lider: userId }, transaction, lock: true });
+        const created = !community;
 
-      const requestedEmblemUrl = req.body.emblem_url ?? req.body.emblemUrl ?? '';
-
-      if (!community && existingMembership) {
-        return res.status(409).json({ message: 'No puedes crear una comunidad porque ya perteneces a otra.' });
-      }
-
-      if (community && existingMembership && Number(existingMembership.communityId) !== Number(community.id)) {
-        return res.status(409).json({ message: 'Tu cuenta estÃ¡ asociada a otra comunidad. Contacta a soporte.' });
-      }
-
-      if (requestedEmblemUrl && (!community || !isOwnedEmblemUrl(requestedEmblemUrl, community.id))) {
-        return res.status(400).json({ message: 'La URL del emblema no pertenece a una subida válida de esta comunidad.' });
-      }
-
-      let streamer = await models.streamer.findOne({ where: { userID: userId } });
-      if (!streamer) {
-        streamer = await models.streamer.create({
-          userID: userId,
-          platform,
-          username: streamerUsername,
-          link: streamerLink,
-          image: streamerImage
-        });
-      } else {
-        await streamer.update({ platform, username: streamerUsername, link: streamerLink, image: streamerImage });
-      }
-
-      if (community) {
-        if (community.lider !== userId) {
-          return res.status(403).json({ message: 'No tienes permiso para actualizar esta comunidad.' });
+        if (existingMembership && Number(existingMembership.communityId) !== Number(community?.id)) {
+          return { status: 409, message: 'Ya perteneces a otra comunidad. Sal de ella antes de crear la tuya.' };
         }
 
-        if (logo_url && community.logo_url && logo_url !== community.logo_url) {
-          await deleteS3Object(community.logo_url);
+        const requestedEmblem = bannerFields.emblem_url;
+        if (requestedEmblem && requestedEmblem !== community?.emblem_url &&
+            !isOwnedAsset(requestedEmblem, userId, 'leader_emblem') &&
+            !(community && isOwnedAsset(requestedEmblem, community.id, 'emblem'))) {
+          return { status: 400, message: 'El emblema debe provenir de una subida de tu cuenta.' };
         }
 
-        await community.update({
-          name: communityName,
-          shortname,
-          color,
-          color2,
-          description,
-          logo_url,
-          flag_pattern: bannerFields.flag_pattern,
-          text_color: bannerFields.text_color,
-          emblem_url: requestedEmblemUrl ? bannerFields.emblem_url : (community.emblem_url || null),
-        });
+        const previousLogo = community?.logo_url;
+        if (logo_url && logo_url !== previousLogo && !isOwnedAsset(logo_url, userId, 'logo')) {
+          return { status: 400, message: 'El logo debe provenir de una subida de tu cuenta.' };
+        }
 
+        const streamer = await models.streamer.findOne({ where: { userID: userId }, transaction });
+        const nextLogo = logo_url === null ? null : logo_url || previousLogo || null;
+        const previousEmblem = community?.emblem_url;
+        const nextEmblem = removeEmblem ? null : requestedEmblem || previousEmblem || null;
+        const streamerImage = nextLogo || (logo_url === null && streamer?.image === previousLogo ? null : streamer?.image) || null;
+        const streamerFields = { platform, username: streamerUsername, link: streamerLink, image: streamerImage };
+        if (streamer) await streamer.update(streamerFields, { transaction });
+        else await models.streamer.create({ userID: userId, ...streamerFields }, { transaction });
+
+        const fields = {
+          name: communityName.trim(), shortname, color, color2, description, logo_url: nextLogo,
+          flag_pattern: bannerFields.flag_pattern, text_color: bannerFields.text_color,
+          emblem_url: nextEmblem,
+        };
+        if (community) await community.update(fields, { transaction });
+        else community = await models.community.create({ ...fields, lider: userId }, { transaction });
         if (!existingMembership) {
-          await models.user_community.create({ userId, communityId: community.id });
+          await models.user_community.create({ userId, communityId: community.id }, { transaction });
+          await models.user_community_request.destroy({ where: { userId, status: 'PENDING' }, transaction });
         }
 
-        await req.logAction({
-          accion: 'Comunidad actualizada por lider',
-          apartado: 'CommunityAdmin',
-          userId,
-          username: req.user?.username,
-          valor: `communityId=${community.id}; shortname=${shortname}`,
-          type: 'info'
-        });
-
-        return res.status(200).json({ message: 'Comunidad actualizada correctamente', community });
-      }
-
-      community = await models.community.create({
-        name: communityName,
-        shortname,
-        lider: userId,
-        color,
-        color2,
-        description,
-        logo_url,
-        flag_pattern: bannerFields.flag_pattern,
-        text_color: bannerFields.text_color,
-        emblem_url: null,
+        return {
+          status: created ? 201 : 200,
+          message: created ? 'Comunidad creada correctamente.' : 'Comunidad actualizada correctamente.',
+          community,
+          previousLogo: nextLogo !== previousLogo && isOwnedAsset(previousLogo, userId, 'logo') ? previousLogo : null,
+          previousEmblem: nextEmblem !== previousEmblem && (
+            isOwnedAsset(previousEmblem, userId, 'leader_emblem') || isOwnedAsset(previousEmblem, community.id, 'emblem')
+          ) ? previousEmblem : null,
+        };
       });
 
-      const joinLeaderToCommunity = await models.user_community.create({
-        userId,
-        communityId: community.id
-      });
-
-      if (!joinLeaderToCommunity) {
-        console.warn(`No se pudo unir al lÃ­der ${userId} a su comunidad ${community.id}`);
-      }
-
+      if (!result.community) return res.status(result.status).json({ message: result.message });
+      await Promise.all([
+        deleteCommunityAsset(result.previousLogo, userId, 'logo'),
+        deleteCommunityAsset(result.previousEmblem, userId, 'leader_emblem'),
+        deleteCommunityAsset(result.previousEmblem, result.community.id, 'emblem'),
+      ]);
       await req.logAction({
-        accion: 'Comunidad creada correctamente',
+        accion: result.message,
         apartado: 'CommunityAdmin',
         userId,
         username: req.user?.username,
-        valor: `communityId=${community.id}; shortname=${shortname}`,
+        valor: `communityId=${result.community.id}; shortname=${shortname}`,
         type: 'info'
       });
-
-      return res.status(201).json({ message: 'Comunidad creada correctamente', community });
+      return res.status(result.status).json({ message: result.message, community: result.community });
     } catch (error) {
-      handleError(res, req, error, 'Error al crear comunidad');
+      if (error.name === 'SequelizeUniqueConstraintError') {
+        return res.status(409).json({ message: 'El nombre corto ya está en uso.' });
+      }
+      return handleError(res, req, error, 'Error al guardar comunidad');
     }
   }
 
@@ -417,15 +352,9 @@ class CommunityAdminController {
       }
 
       const userId = req.user?.id || 'unknown';
-      const extByMime = {
-        'image/jpeg': 'jpg',
-        'image/png': 'png',
-        'image/webp': 'webp',
-        'image/gif': 'gif',
-      };
-      const extension = extByMime[req.file.mimetype] || 'webp';
-      const folder = process.env.R2_FOLDER || 'tdt-system';
-      const key = `${folder}/communities/${userId}/logo_${Date.now()}.${extension}`;
+      const extension = communityImageExtension(req.file);
+      if (!extension) return res.status(400).json({ message: 'El contenido del archivo no coincide con el tipo de imagen.' });
+      const key = `${communityAssetFolder(userId)}/logo_${randomUUID()}.${extension}`;
 
       const s3 = new S3Client({
         region: 'auto',
@@ -443,9 +372,7 @@ class CommunityAdminController {
         ContentType: req.file.mimetype,
       }));
 
-      const url = (process.env.R2_PUBLIC_URL
-        ? process.env.R2_PUBLIC_URL.replace(/\/$/, '')
-        : `${process.env.R2_ENDPOINT}/${process.env.R2_BUCKET}`.replace(/\/$/, '')) + `/${key}`;
+      const url = communityAssetUrl(key);
 
       await req.logAction({
         accion: 'Logo de comunidad subido',
@@ -472,18 +399,11 @@ class CommunityAdminController {
         return res.status(400).json({ message: 'El emblema debe ser un archivo PNG.' });
       }
 
-      const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-      if (!req.file.buffer.subarray(0, pngSignature.length).equals(pngSignature)) {
+      if (communityImageExtension(req.file) !== 'png') {
         return res.status(400).json({ message: 'El contenido del archivo no es un PNG válido.' });
       }
 
-      const community = await getManagedCommunity(req.user.id);
-      if (!community) {
-        return res.status(404).json({ message: 'No tienes comunidad registrada.' });
-      }
-
-      const folder = process.env.R2_FOLDER || 'tdt-system';
-      const key = `${folder}/communities/${community.id}/emblem_${Date.now()}.png`;
+      const key = `${communityAssetFolder(req.user.id)}/leader_emblem_${randomUUID()}.png`;
       const s3 = new S3Client({
         region: 'auto',
         endpoint: process.env.R2_ENDPOINT,
@@ -501,16 +421,14 @@ class CommunityAdminController {
         CacheControl: 'public, max-age=31536000, immutable',
       }));
 
-      const url = (process.env.R2_PUBLIC_URL
-        ? process.env.R2_PUBLIC_URL.replace(/\/$/, '')
-        : `${process.env.R2_ENDPOINT}/${process.env.R2_BUCKET}`.replace(/\/$/, '')) + `/${key}`;
+      const url = communityAssetUrl(key);
 
       await req.logAction({
         accion: 'Emblema de comunidad subido',
         apartado: 'CommunityAdmin',
         userId: req.user.id,
         username: req.user?.username,
-        valor: `communityId=${community.id}; key=${key}`,
+        valor: `key=${key}`,
         type: 'info'
       });
 

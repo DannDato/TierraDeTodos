@@ -208,144 +208,98 @@ class AdminReportsController {
         type: 'info'
       });
 
-      return res.status(200).json({ ticket, messages });
+      return res.status(200).json({
+        ticket, messages,
+        canReply: accessScope.canManageTickets || accessScope.canViewPoliceTickets && POLICE_TICKET_TYPE_KEYS.includes(ticket.typeKey),
+      });
     } catch (error) {
       handleError(res, req, error, 'Error al obtener mensajes del ticket');
     }
   };
 
-  // POST /admin/reports/tickets/:id/messages
+  async withOpenTicket(req, action, update) {
+    const ticketId = Number(req.params.id);
+    if (!Number.isSafeInteger(ticketId) || ticketId < 1) return { status: 400, message: 'ID de ticket inválido.' };
+
+    const access = this.getTicketAccessScope(await this.getTicketPermissions(req.user.id));
+    return db.transaction(async (transaction) => {
+      const ticket = await models.tickets.findByPk(ticketId, { transaction, lock: true });
+      if (!ticket) return { status: 404, message: 'Ticket no encontrado.' };
+
+      const authorized = action === 'reply'
+        ? access.canManageTickets || access.canViewPoliceTickets && POLICE_TICKET_TYPE_KEYS.includes(ticket.typeKey)
+        : access.canCloseTickets && this.canAccessTicketType(ticket.typeKey, access);
+      if (!authorized) return { status: 403, message: 'No tienes permiso para realizar esta acción en el ticket.' };
+      if (ticket.statusKey !== 'ABIERTO') return { status: 409, message: 'El ticket debe estar abierto.' };
+
+      const result = await update(ticket, transaction);
+      return { ticket, result };
+    });
+  }
+
   addMessageAsSystem = async (req, res) => {
     try {
-      const ticketId = Number(req.params.id);
-      if (!ticketId) return res.status(400).json({ message: 'ID invÃ¡lido' });
-
-      const ticket = await models.tickets.findByPk(ticketId);
-      if (!ticket) return res.status(404).json({ message: 'Ticket no encontrado' });
-
-      if (ticket.statusKey !== 'ABIERTO') {
-        return res.status(403).json({
-          message: 'No se pueden agregar mensajes a un ticket cerrado o rechazado'
-        });
-      }
-
       const message = normalizeText(req.body?.message);
-      if (!message) return res.status(400).json({ message: 'El mensaje no puede estar vacÃ­o' });
-      if (message.length > 5000) return res.status(400).json({ message: 'El mensaje no puede superar 5000 caracteres' });
+      if (!message || message.length > 5000) return res.status(400).json({ message: 'Escribe un mensaje de hasta 5000 caracteres.' });
 
-      const created = await db.transaction(async transaction => {
+      const outcome = await this.withOpenTicket(req, 'reply', async (ticket, transaction) => {
         const reply = await models.tickets_messages.create({
-          ticketId,
-          userId: req.user.id,
-          authorUsername: 'Sistema',
-          authorRole: 'SYSTEM',
-          sourceScreen: 'REPORTS',
-          seenByUser: false,
-          seenByAdmin: true,
-          message
+          ticketId: ticket.id, userId: req.user.id, authorUsername: 'Sistema', authorRole: 'SYSTEM',
+          sourceScreen: 'REPORTS', seenByUser: false, seenByAdmin: true, message,
         }, { transaction });
-
         await NotifyUser(ticket.userId, {
-          key: 'TICKET_REPLY:' + reply.id,
-          type: 'TICKET',
-          category: 'tickets',
-          title: 'Respondieron a tu ticket',
-          message: ticket.subject,
-          priority: 'NORMAL',
-          entityType: 'TICKET',
-          entityId: ticketId,
-          actionTarget: '/tickets?ticket=' + ticketId,
-          icon: 'MessageSquare',
+          key: 'TICKET_REPLY:' + reply.id, type: 'TICKET', category: 'tickets', title: 'Respondieron a tu ticket',
+          message: ticket.subject, priority: 'NORMAL', entityType: 'TICKET', entityId: ticket.id,
+          actionTarget: '/tickets?ticket=' + ticket.id, icon: 'MessageSquare',
         }, req, transaction);
-
         return reply;
       });
+      if (!outcome.ticket) return res.status(outcome.status).json({ message: outcome.message });
 
+      const { ticket, result: reply } = outcome;
       notifyTicketChanged(ticket);
-      notifyTicketReply(ticket.userId, ticketId);
+      notifyTicketReply(ticket.userId, ticket.id);
       await req.logAction({
-        accion: 'Respuesta administrativa enviada a ticket',
-        apartado: 'Reports',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `ticketId=${ticketId}; messageId=${created.id}`,
-        type: 'info'
+        accion: 'Respuesta administrativa enviada a ticket', apartado: 'Reports', userId: req.user.id,
+        username: req.user.username, valor: `ticketId=${ticket.id}; messageId=${reply.id}`, type: 'info',
       });
-
-      return res.status(201).json({ message: created });
+      return res.status(201).json({ message: reply });
     } catch (error) {
-      handleError(res, req, error, 'Error al responder ticket como sistema');
+      return handleError(res, req, error, 'Error al responder ticket como sistema');
     }
   };
 
-  // PATCH /admin/reports/tickets/:id/close
-  closeTicket = async (req, res) => {
+  async changeTicketStatus(req, res, { statusKey, event, title, priority, icon }) {
     try {
-      const ticketId = Number(req.params.id);
-      if (!ticketId) return res.status(400).json({ message: 'ID invÃ¡lido' });
+      const outcome = await this.withOpenTicket(req, 'resolve', async (ticket, transaction) => {
+        await ticket.update({ statusKey }, { transaction });
+        await NotifyUser(ticket.userId, {
+          key: event + ':' + ticket.id, type: 'TICKET', category: 'tickets', title,
+          message: ticket.subject, priority, entityType: 'TICKET', entityId: ticket.id,
+          actionTarget: '/tickets?ticket=' + ticket.id, icon,
+        }, req, transaction);
+      });
+      if (!outcome.ticket) return res.status(outcome.status).json({ message: outcome.message });
 
-      const ticket = await models.tickets.findByPk(ticketId);
-      if (!ticket) return res.status(404).json({ message: 'Ticket no encontrado' });
-
-      if (ticket.statusKey !== 'ABIERTO') {
-        return res.status(409).json({ message: 'Solo se pueden cerrar tickets abiertos' });
-      }
-
-      await ticket.update({ statusKey: 'CERRADO' });
+      const { ticket } = outcome;
       notifyTicketChanged(ticket);
-      await NotifyUser(ticket.userId, { key: `TICKET_CLOSED:${ticket.id}`, type: 'TICKET', category: 'tickets', title: 'Ticket cerrado', message: ticket.subject, priority: 'NORMAL', entityType: 'TICKET', entityId: ticket.id, actionTarget: '/tickets?ticket=' + ticket.id, icon: 'MessageSquareWarning' }, req);
-
       await req.logAction({
-        accion: 'Ticket cerrado por administrador',
-        apartado: 'Reports',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `ticketId=${ticket.id}; targetUserId=${ticket.userId}`,
-        type: 'info'
+        accion: title + ' por administrador', apartado: 'Reports', userId: req.user.id,
+        username: req.user.username, valor: `ticketId=${ticket.id}; targetUserId=${ticket.userId}`, type: 'info',
       });
-
-      return res.status(200).json({
-        message: 'Ticket cerrado correctamente',
-        ticket
-      });
+      return res.status(200).json({ message: title + ' correctamente.', ticket });
     } catch (error) {
-      handleError(res, req, error, 'Error al cerrar ticket');
+      return handleError(res, req, error, 'Error al cambiar el estado del ticket');
     }
-  };
+  }
 
-  rejectTicket = async (req, res) => {
-    try {
-      const ticketId = Number(req.params.id);
-      if (!ticketId) return res.status(400).json({ message: 'ID inválido' });
+  closeTicket = (req, res) => this.changeTicketStatus(req, res, {
+    statusKey: 'CERRADO', event: 'TICKET_CLOSED', title: 'Ticket cerrado', priority: 'NORMAL', icon: 'MessageSquareWarning',
+  });
 
-      const ticket = await models.tickets.findByPk(ticketId);
-      if (!ticket) return res.status(404).json({ message: 'Ticket no encontrado' });
-
-      if (ticket.statusKey !== 'ABIERTO') {
-        return res.status(409).json({ message: 'Solo se pueden rechazar tickets abiertos' });
-      }
-
-      await ticket.update({ statusKey: 'RECHAZADO' });
-      notifyTicketChanged(ticket);
-      await NotifyUser(ticket.userId, { key: `TICKET_REJECTED:${ticket.id}`, type: 'TICKET', category: 'tickets', title: 'Ticket rechazado', message: ticket.subject, priority: 'HIGH', entityType: 'TICKET', entityId: ticket.id, actionTarget: '/tickets?ticket=' + ticket.id, icon: 'ShieldAlert' }, req);
-
-      await req.logAction({
-        accion: 'Ticket rechazado por administrador',
-        apartado: 'Reports',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `ticketId=${ticket.id}; targetUserId=${ticket.userId}`,
-        type: 'info'
-      });
-
-      return res.status(200).json({
-        message: 'Ticket rechazado correctamente',
-        ticket
-      });
-    } catch (error) {
-      handleError(res, req, error, 'Error al rechazar ticket');
-    }
-  };
+  rejectTicket = (req, res) => this.changeTicketStatus(req, res, {
+    statusKey: 'RECHAZADO', event: 'TICKET_REJECTED', title: 'Ticket rechazado', priority: 'HIGH', icon: 'ShieldAlert',
+  });
 }
 
 const ctrlAdminReports = new AdminReportsController();

@@ -34,7 +34,8 @@
   --discord-hover: #555eca;
 
   --ins-background: rgb(51, 49, 48);
-  --ins-background-translucid: rgba(51, 49, 48, 0.384);
+  /* --ins-background-translucid: rgba(51, 49, 48, 0.384); */
+  --ins-background-translucid: #1a1a1a;
   --ins-contextual-menu: #272625;
   --ins-text-white: #e7dfc8;
   --ins-text-gray: #bcb7a7;
@@ -58,7 +59,7 @@ section[id] {
 .box-main{
   background-color: var(--ins-background-translucid);
   border-radius: 30px;
-  border: ridge 1px var(--ins-menu-color);
+  /* border: ridge 1px var(--ins-menu-color); */
   transition: all 0.3s ease;
 }
 .box-main:hover {

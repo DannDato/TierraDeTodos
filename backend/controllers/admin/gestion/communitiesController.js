@@ -1,29 +1,13 @@
+import { getAdminPermissionScope } from '../../../helpers/adminPermissionScope.js';
 import { models, db } from '../../../models/index.js';
 import handleError from '../../../handlers/handleError.js';
-import { S3Client, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { deleteCommunityAsset } from '../../../helpers/communityAssets.js';
+import { applyRolePresetPermissions } from '../../../helpers/applyRolePresetPermissions.js';
+import { notifyLauncherSession } from '../../../helpers/launcherSessions.js';
+import { ctrlUsers } from '../users/usersController.js';
 import { Op } from 'sequelize';
 
 const normalizeText = (value) => String(value || '').trim();
-
-const deleteS3Object = async (fileUrl) => {
-  if (!fileUrl) return;
-  try {
-    const s3 = new S3Client({
-      region: 'auto',
-      endpoint: process.env.R2_ENDPOINT,
-      credentials: {
-        accessKeyId: process.env.R2_ACCESS_KEY,
-        secretAccessKey: process.env.R2_SECRET_KEY,
-      },
-    });
-    const urlObj = new URL(fileUrl);
-    const pathname = urlObj.pathname;
-    const key = pathname.startsWith('/') ? pathname.slice(1) : pathname;
-    await s3.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }));
-  } catch (error) {
-    console.error(`Error deleting S3 object (${fileUrl}):`, error.message);
-  }
-};
 
 class CommunitiesAdminController {
   getAll = async (req, res) => {
@@ -33,12 +17,20 @@ class CommunitiesAdminController {
           {
             model: models.Users,
             as: 'leader',
-            attributes: ['id', 'username', 'email'],
+            attributes: ['id', 'username'],
           },
         ],
         order: [['name', 'ASC']],
       });
 
+      await req.logAction({
+        accion: 'Comunidades de gestion consultadas',
+        apartado: 'Gestion',
+        userId: req.user?.id,
+        username: req.user?.username,
+        valor: `communities=${communities.length}`,
+        type: 'info'
+      });
       return res.status(200).json({
         communities: communities.map((c) => ({
           id: c.id,
@@ -54,14 +46,6 @@ class CommunitiesAdminController {
         })),
       });
 
-      await req.logAction({
-        accion: 'Comunidades de gestion consultadas',
-        apartado: 'Gestion',
-        userId: req.user?.id,
-        username: req.user?.username,
-        valor: `communities=${communities.length}`,
-        type: 'info'
-      });
     } catch (error) {
       return handleError(res, req, error, 'Error al cargar comunidades');
     }
@@ -91,12 +75,15 @@ class CommunitiesAdminController {
         return res.status(400).json({ message: 'El nombre no puede superar 100 caracteres.' });
       }
 
-      // If logo changed and old one is an S3 URL, remove it
-      if (logo_url && community.logo_url && logo_url !== community.logo_url) {
-        await deleteS3Object(community.logo_url);
+      const logo = logo_url && URL.parse(logo_url);
+      if (logo_url && (logo_url.length > 255 || !logo || !['https:', 'http:'].includes(logo.protocol) || logo.username || logo.password)) {
+        return res.status(400).json({ message: 'La URL del logo debe ser un enlace HTTP o HTTPS válido.' });
       }
+      if (description.length > 500) return res.status(400).json({ message: 'La descripción no puede superar 500 caracteres.' });
 
+      const previousLogo = community.logo_url;
       await community.update({ name, description, logo_url });
+      if (previousLogo !== logo_url) await deleteCommunityAsset(previousLogo, community.lider, 'logo');
 
       await req.logAction({
         accion: 'Comunidad actualizada desde gestion',
@@ -124,8 +111,9 @@ class CommunitiesAdminController {
       if (!community) return res.status(404).json({ message: 'Comunidad no encontrada.' });
 
       if (community.logo_url) {
-        await deleteS3Object(community.logo_url);
+        const previousLogo = community.logo_url;
         await community.update({ logo_url: null });
+        await deleteCommunityAsset(previousLogo, community.lider, 'logo');
       }
 
       await req.logAction({
@@ -145,14 +133,7 @@ class CommunitiesAdminController {
 
   getMemberOptions = async (req, res) => {
     try {
-      const [roles, statuses] = await Promise.all([
-        models.Roles.findAll({ attributes: ['id', 'role', 'detail', 'color'], order: [['role', 'ASC']] }),
-        models.system_statuses.findAll({
-          attributes: ['id', 'status', 'detail', 'color'],
-          where: { active: true, asignable: 'YES' },
-          order: [['status', 'ASC']],
-        }),
-      ]);
+      const [roles, statuses] = await Promise.all([ctrlUsers.getAssignableRoles(), ctrlUsers.getAssignableStatuses()]);
       await req.logAction({
         accion: 'Opciones de miembros de comunidad consultadas',
         apartado: 'Gestion',
@@ -177,41 +158,58 @@ class CommunitiesAdminController {
       const community = await models.community.findByPk(communityId);
       if (!community) return res.status(404).json({ message: 'Comunidad no encontrada.' });
 
-      const { role, status } = req.body || {};
-      if (!role && !status) {
-        return res.status(400).json({ message: 'Debes especificar un rol o un estatus para aplicar.' });
-      }
+      const role = normalizeText(req.body?.role).toUpperCase();
+      const status = normalizeText(req.body?.status).toUpperCase();
+      if (!role && !status) return res.status(400).json({ message: 'Debes especificar un rol o estatus.' });
 
-      // Collect all member user IDs
-      const memberships = await models.user_community.findAll({
-        where: { communityId },
-        attributes: ['userId'],
+      const [roles, statuses] = await Promise.all([ctrlUsers.getAssignableRoles(), ctrlUsers.getAssignableStatuses()]);
+      if (role && !roles.some(item => item.role === role)) return res.status(400).json({ message: 'El rol no se puede asignar.' });
+      if (status && !statuses.some(item => item.status === status)) return res.status(400).json({ message: 'El estatus no se puede asignar.' });
+
+      const { affected, statusChanges, denied } = await db.transaction(async (transaction) => {
+        const memberships = await models.user_community.findAll({ where: { communityId }, attributes: ['userId'], transaction });
+        const userIds = memberships.map(membership => membership.userId);
+        if (!userIds.length) return { affected: 0, statusChanges: [] };
+        const users = await models.Users.findAll({ where: { id: { [Op.in]: userIds } }, order: [['id', 'ASC']], transaction, lock: true });
+        const statusChanges = [];
+        let affected = 0;
+        const scope = await getAdminPermissionScope(req.user, transaction);
+        if (role && !await scope.canAssignRole(role)) return { denied: true };
+        for (const user of users) {
+          const roleChanged = role && user.role !== role;
+          const statusChanged = status && user.account !== status;
+          if ((!roleChanged && !statusChanged) || !await scope.canManageUser(user)) continue;
+          if (roleChanged) {
+            user.role = role;
+            await applyRolePresetPermissions({ userId: user.id, role, transaction });
+          }
+          if (statusChanged) {
+            await models.user_status_history.create({
+              user: user.id, old_status: user.account, new_status: status,
+              reason: 'Cambio masivo desde la gestión de comunidades', changed_by: req.user.id, created_at: new Date(),
+            }, { transaction });
+            user.account = status;
+            statusChanges.push(user.id);
+          }
+          await user.save({ transaction });
+          affected++;
+        }
+        return { affected, statusChanges };
       });
-      const userIds = memberships.map((m) => m.userId);
-
-      if (userIds.length === 0) {
-        return res.status(200).json({ message: 'La comunidad no tiene miembros.', affected: 0 });
-      }
-
-      const updates = {};
-      if (role) updates.role = String(role).trim().toUpperCase();
-      if (status) updates.account = String(status).trim().toUpperCase();
-
-      const [affected] = await models.Users.update(updates, {
-        where: { id: { [Op.in]: userIds } },
-      });
+      if (denied) return res.status(403).json({ message: 'No puedes asignar este rol y sus permisos.' });
+      for (const userId of statusChanges) notifyLauncherSession(userId);
 
       await req.logAction({
         accion: 'Accion masiva aplicada a comunidad',
         apartado: 'Gestion',
         userId: req.user?.id,
         username: req.user?.username,
-        valor: `communityId=${communityId}; affected=${affected}; role=${updates.role || ''}; status=${updates.account || ''}`,
+        valor: `communityId=${communityId}; affected=${affected}; role=${role}; status=${status}`,
         type: 'info'
       });
 
       return res.status(200).json({
-        message: `AcciÃ³n aplicada a ${affected} miembro(s) correctamente.`,
+        message: affected ? `Cambios aplicados a ${affected} miembro(s).` : 'No hubo cambios para aplicar.',
         affected,
       });
     } catch (error) {
@@ -227,29 +225,23 @@ class CommunitiesAdminController {
         return res.status(400).json({ message: 'ID de comunidad invÃ¡lido.' });
       }
 
-      const community = await models.community.findByPk(communityId);
-      if (!community) {
-        return res.status(404).json({ message: 'Comunidad no encontrada.' });
-      }
-
-      await db.transaction(async (transaction) => {
-        // Reject all pending requests
+      const community = await db.transaction(async (transaction) => {
+        const item = await models.community.findByPk(communityId, { transaction, lock: true });
+        if (!item) return null;
         await models.user_community_request.update(
           { status: 'REJECTED', reviewedAt: new Date() },
           { where: { communityId, status: 'PENDING' }, transaction }
         );
-
-        // Remove all members
         await models.user_community.destroy({ where: { communityId }, transaction });
-
-        // Delete logo from S3 if present
-        if (community.logo_url) {
-          await deleteS3Object(community.logo_url);
-        }
-
-        // Delete community
-        await community.destroy({ transaction });
+        await item.destroy({ transaction });
+        return item;
       });
+      if (!community) return res.status(404).json({ message: 'Comunidad no encontrada.' });
+      await Promise.all([
+        deleteCommunityAsset(community.logo_url, community.lider, 'logo'),
+        deleteCommunityAsset(community.emblem_url, community.lider, 'leader_emblem'),
+        deleteCommunityAsset(community.emblem_url, community.id, 'emblem'),
+      ]);
 
       await req.logAction({
         accion: 'Comunidad eliminada desde gestion',

@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import api from "../../api/axios";
 import Button from "../../elements/Button";
 import AlertModal from "../../elements/AlertModal";
 import CommunityManager from "../../components/user/community/CommunityManager";
 import CommunityCard from "../../components/user/community/CommunityCard";
+import { createCommunityMap, flagOpacity, isFlagVisible } from "../../components/user/community/communityMap.js";
 import InfoRow from "../../elements/InfoRow";
 import Table from "../../elements/Table";
 import CommunityDefault from "../../img/community_default.png";
@@ -40,67 +41,16 @@ function getCommunitySearchScore(community, search) {
 }
 
 
-/**
- * Posiciones deterministas.
- * Siempre son las mismas para conservar la geografía del mundo.
- */
-function generateMapPositions() {
-    const positions = [{ left: 50, top: 53, rotation: 0 }];
-    let seed = 873421;
-
-    const random = () => {
-        seed = (seed * 1664525 + 1013904223) >>> 0;
-        return seed / 4294967296;
-    };
-
-    const generated = [];
-    const columns = 10;
-    const rows = 10;
-
-    for (let row = 0; row < rows; row++) {
-        for (let column = 0; column < columns; column++) {
-            const left = 7 + column * (86 / (columns - 1));
-            const top = 14 + row * (78 / (rows - 1));
-            const jitterX = (random() - 0.5) * 5;
-            const jitterY = (random() - 0.5) * 5;
-            const rotation = (random() - 0.5) * 8;
-
-            const finalLeft = Math.max(6, Math.min(94, left + jitterX));
-            const finalTop = Math.max(13, Math.min(92, top + jitterY));
-            const distanceFromCenter = Math.sqrt(Math.pow(finalLeft - 50, 2) + Math.pow(finalTop - 53, 2));
-
-            if (distanceFromCenter < 11) continue;
-
-            generated.push({ left: finalLeft, top: finalTop, rotation });
-        }
-    }
-
-    for (let i = generated.length - 1; i > 0; i--) {
-        const j = Math.floor(random() * (i + 1));
-        [generated[i], generated[j]] = [generated[j], generated[i]];
-    }
-
-    positions.push(...generated.slice(0, 99));
-
-    return positions;
-}
-
-
-const MAP_POSITIONS = generateMapPositions();
-
-
 function Community() {
     const BATCH_SIZE = 6;
     const PREFETCH_ROWS = 2;
     const ESTIMATED_CARD_HEIGHT = 560;
     const PREFETCH_BAND_PX = PREFETCH_ROWS * ESTIMATED_CARD_HEIGHT;
 
-    const WORLD_WIDTH = 1.45;
-    const WORLD_HEIGHT = 1.35;
-    const SAFE_ZONE_HEIGHT = 175;
+    const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight, hotspots: [] }));
 
     const [showForm, setShowForm] = useState(false);
-    const [manageComunity, setManageComunity] = useState(false);
+    const [canManageCommunity, setCanManageCommunity] = useState(false);
     const [hasCommunity, setHasCommunity] = useState(false);
     const [communityRequest, setCommunityRequest] = useState(null);
     const [selected, setSelected] = useState(null);
@@ -109,9 +59,12 @@ function Community() {
     const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
     const [showCancelRequestConfirm, setShowCancelRequestConfirm] = useState(false);
     const [hoveredMapCommunityId, setHoveredMapCommunityId] = useState(null);
+    const [focusedMapCommunityId, setFocusedMapCommunityId] = useState(null);
     const [search, setSearch] = useState("");
 
     const [mapOffset, setMapOffset] = useState({ x: 0, y: 0 });
+    const currentOffset = useRef(mapOffset);
+    const mapFrame = useRef(0);
     const [isDraggingMap, setIsDraggingMap] = useState(false);
 
     const dragRef = useRef({
@@ -122,6 +75,7 @@ function Community() {
     });
 
     const mapViewportRef = useRef(null);
+    const mapHeaderRef = useRef(null);
     const sentinelRef = useRef(null);
 
     const [joinFeedback, setJoinFeedback] = useState({
@@ -139,8 +93,9 @@ function Community() {
 
     const [communities, setCommunities] = useState([]);
     const [myCommunity, setMyCommunity] = useState(null);
-    const [loadingCommunities, setLoadingCommunities] = useState(false);
+    const [loadingCommunities, setLoadingCommunities] = useState(true);
     const [errorCommunities, setErrorCommunities] = useState("");
+    const [communityAccessError, setCommunityAccessError] = useState(false);
     const [manageRequestsCount, setManageRequestsCount] = useState(0);
     const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
 
@@ -176,10 +131,11 @@ function Community() {
         setLoadingCommunities(true);
         setErrorCommunities("");
 
-        const [myCommunityResult, communitiesResult, requestsResult] = await Promise.allSettled([
+        const [myCommunityResult, communitiesResult, requestsResult, permissionResult] = await Promise.allSettled([
             api.get("/user/community"),
             api.get("/user/communities"),
             api.get("/user/community/requests"),
+            api.get("/user/communities/can-manage"),
         ]);
 
         if (myCommunityResult.status === "fulfilled" && myCommunityResult.value?.data?.community) {
@@ -196,32 +152,30 @@ function Community() {
             setCommunityRequest(null);
         }
 
+        const canManage = permissionResult.status === "fulfilled" && permissionResult.value.data?.canManage === true;
+        const ownCommunity = myCommunityResult.status === "fulfilled" && myCommunityResult.value.data?.community?.isLeader;
+        setCanManageCommunity(canManage);
+        setCommunityAccessError(permissionResult.status === "rejected" || myCommunityResult.status === "rejected");
+        setManageRequestsCount(0);
+
         if (communitiesResult.status === "fulfilled") {
             const payload = communitiesResult.value?.data || {};
 
             setCommunities(Array.isArray(payload.communities) ? payload.communities : []);
 
-            const isManager = Boolean(payload.isManager);
-            setManageComunity(isManager);
-
-            if (isManager) {
-                try {
-                    const manageRequestsRes = await api.get("/user/community/manage/requests");
-                    const pendingRequests = Array.isArray(manageRequestsRes?.data?.requests) ? manageRequestsRes.data.requests : [];
-                    setManageRequestsCount(pendingRequests.length);
-                } catch (_err) {
-                    setManageRequestsCount(0);
-                }
-            } else {
-                setManageRequestsCount(0);
-            }
         } else {
             setCommunities([]);
-            setManageComunity(false);
-            setManageRequestsCount(0);
             setErrorCommunities("No se pudieron cargar las comunidades");
         }
 
+        if (canManage && ownCommunity) {
+            try {
+                const { data } = await api.get("/user/community/manage/requests");
+                setManageRequestsCount(Array.isArray(data?.requests) ? data.requests.length : 0);
+            } catch {
+                setManageRequestsCount(0);
+            }
+        }
         setLoadingCommunities(false);
     };
 
@@ -350,6 +304,11 @@ function Community() {
     }, [communities]);
 
 
+    const canOpenManager = canManageCommunity && !communityAccessError && (!myCommunity || myCommunity.isLeader);
+    const retryCommunityAccess = communityAccessError && !loadingCommunities;
+    const manageLabel = myCommunity?.isLeader ? "Gestionar comunidad" : "Crear comunidad";
+    const emptyCommunities = !loadingCommunities && !errorCommunities && communities.length === 0 && !myCommunity;
+
     const requestedCommunityId = communityRequest?.communityId || null;
 
     const hasPendingRequest =
@@ -377,9 +336,12 @@ function Community() {
             result.push({ community, isMyCommunity: false });
         });
 
-        return result.slice(0, MAP_POSITIONS.length);
+        return result;
     }, [myCommunity, visibleCommunities]);
 
+
+    const map = useMemo(() => createCommunityMap(viewport, mapCommunities.length),
+        [viewport, mapCommunities.length]);
 
     const bestDesktopMatchId = useMemo(() => {
         if (!normalizeSearch(search)) return null;
@@ -424,28 +386,41 @@ function Community() {
     }, [myCommunity, search]);
 
 
-    const clampMapOffset = (x, y) => {
-        const viewportWidth = window.innerWidth;
-        const viewportHeight = window.innerHeight;
+    const clampMapOffset = (x, y) => ({
+        x: Math.max(-map.panX, Math.min(map.panX, x)),
+        y: Math.max(-map.panY, Math.min(map.panY, y)),
+    });
 
-        const worldWidth = viewportWidth * WORLD_WIDTH;
-        const worldHeight = viewportHeight * WORLD_HEIGHT;
+    const applyOffset = useCallback((offset) => {
+        currentOffset.current = offset;
+        setMapOffset(offset);
+    }, []);
 
-        const maxX = Math.max(0, (worldWidth - viewportWidth) / 2);
-        const maxY = Math.max(0, (worldHeight - viewportHeight) / 2);
-
-        return {
-            x: Math.max(-maxX, Math.min(maxX, x)),
-            y: Math.max(-maxY, Math.min(maxY, y)),
+    const slideMap = useCallback((target) => {
+        cancelAnimationFrame(mapFrame.current);
+        const start = currentOffset.current;
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            applyOffset(target);
+            return;
+        }
+        const startedAt = performance.now();
+        const step = (time) => {
+            const progress = Math.min(1, (time - startedAt) / 400);
+            const eased = 1 - (1 - progress) ** 3;
+            applyOffset({ x: start.x + (target.x - start.x) * eased, y: start.y + (target.y - start.y) * eased });
+            if (progress < 1) mapFrame.current = requestAnimationFrame(step);
         };
-    };
+        mapFrame.current = requestAnimationFrame(step);
+    }, [applyOffset]);
 
+    useEffect(() => () => cancelAnimationFrame(mapFrame.current), []);
 
     const handleMapPointerDown = (event) => {
         if (event.button !== 0) return;
         if (event.target.closest("[data-community-flag='true']")) return;
         if (event.target.closest("[data-map-ui='true']")) return;
 
+        cancelAnimationFrame(mapFrame.current);
         event.currentTarget.setPointerCapture?.(event.pointerId);
 
         dragRef.current = {
@@ -470,66 +445,81 @@ function Community() {
             dragRef.current.originY + deltaY
         );
 
-        setMapOffset(next);
+        applyOffset(next);
     };
 
 
     const handleMapPointerUp = (event) => {
         if (!isDraggingMap) return;
 
-        event.currentTarget.releasePointerCapture?.(event.pointerId);
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+        }
         setIsDraggingMap(false);
     };
 
 
     const resetMapPosition = () => {
-        setMapOffset({ x: 0, y: 0 });
+        slideMap({ x: 0, y: 0 });
     };
 
 
-    /**
-     * Si hay coincidencia en desktop movemos el mundo para llevar la casa
-     * hacia el centro de la zona visible, debajo del header seguro.
-     */
-    useEffect(() => {
-        if (bestDesktopMatchIndex < 0) return;
-        if (window.innerWidth < 1024) return;
-
-        const position = MAP_POSITIONS[bestDesktopMatchIndex];
-        if (!position) return;
-
-        const viewportWidth = window.innerWidth;
-        const viewportHeight = window.innerHeight;
-
-        const worldWidth = viewportWidth * WORLD_WIDTH;
-        const worldHeight = viewportHeight * WORLD_HEIGHT;
-
-        const communityX = worldWidth * (position.left / 100);
-        const communityY = worldHeight * (position.top / 100);
-
-        const targetX = viewportWidth / 2;
-        const targetY = SAFE_ZONE_HEIGHT + ((viewportHeight - SAFE_ZONE_HEIGHT) / 2);
-
-        const centeredWorldX = (viewportWidth - worldWidth) / 2;
-        const centeredWorldY = (viewportHeight - worldHeight) / 2;
-
-        const desiredX = targetX - centeredWorldX - communityX;
-        const desiredY = targetY - centeredWorldY - communityY;
-
-        setMapOffset(clampMapOffset(desiredX, desiredY));
-    }, [bestDesktopMatchIndex]);
-
-
-    useEffect(() => {
-        const handleResize = () => {
-            setMapOffset((current) => clampMapOffset(current.x, current.y));
+    useLayoutEffect(() => {
+        const viewportElement = mapViewportRef.current;
+        const headerElement = mapHeaderRef.current;
+        if (!viewportElement || !headerElement) return;
+        const overlays = [
+            document.querySelector("[data-dashboard-navbar]"),
+            ...headerElement.querySelectorAll("[data-map-hotspot]"),
+        ].filter(Boolean);
+        const measure = () => {
+            const { clientWidth: width, clientHeight: height } = viewportElement;
+            if (!width || !height) return;
+            const hotspots = overlays.map(element => {
+                const { left, right, top, bottom } = element.getBoundingClientRect();
+                return { left: Math.floor(left - 8), right: Math.ceil(right + 8),
+                    top: Math.floor(top - 8), bottom: Math.ceil(bottom + 8) };
+            });
+            setViewport(current => width === current.width && height === current.height
+                && hotspots.every((zone, index) => {
+                    const previous = current.hotspots[index];
+                    return previous && Object.keys(zone).every(key => zone[key] === previous[key]);
+                })
+                ? current : { width, height, hotspots });
         };
-
-        window.addEventListener("resize", handleResize);
-
-        return () => window.removeEventListener("resize", handleResize);
+        const observer = new ResizeObserver(measure);
+        observer.observe(viewportElement);
+        observer.observe(headerElement);
+        overlays.forEach(element => observer.observe(element));
+        measure();
+        return () => observer.disconnect();
     }, []);
 
+    useEffect(() => {
+        cancelAnimationFrame(mapFrame.current);
+        applyOffset({
+            x: Math.max(-map.panX, Math.min(map.panX, currentOffset.current.x)),
+            y: Math.max(-map.panY, Math.min(map.panY, currentOffset.current.y)),
+        });
+    }, [map.panX, map.panY, applyOffset]);
+
+    useEffect(() => {
+        const position = map.positions[bestDesktopMatchIndex];
+        if (!position) return;
+        slideMap({
+            x: Math.max(-map.panX, Math.min(map.panX, viewport.width / 2 - position.x)),
+            y: Math.max(-map.panY, Math.min(map.panY, map.centerY - position.y)),
+        });
+    }, [bestDesktopMatchIndex, map, viewport.width, slideMap]);
+
+    function focusMapFlag(communityId, position) {
+        setFocusedMapCommunityId(communityId);
+        const x = position.x + mapOffset.x;
+        const y = position.y + mapOffset.y;
+        if (!isFlagVisible(viewport, { x, y }, map.hitWidth, map.hitHeight)) {
+            slideMap(clampMapOffset(viewport.width / 2 - position.x, map.centerY - position.y));
+        }
+    }
 
     useEffect(() => {
         setVisibleCount(BATCH_SIZE);
@@ -602,124 +592,93 @@ function Community() {
                 onPointerCancel={handleMapPointerUp}
             >
 
-                {/* Mundo */}
                 <div
-                    className="absolute left-1/2 top-1/2 will-change-transform"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-1/2 top-1/2 overflow-hidden"
                     style={{
-                        width: `${WORLD_WIDTH * 100}vw`,
-                        height: `${WORLD_HEIGHT * 100}vh`,
+                        width: map.worldWidth,
+                        height: map.worldHeight,
                         transform: `translate(calc(-50% + ${mapOffset.x}px), calc(-50% + ${mapOffset.y}px))`,
-                        transition: isDraggingMap ? "none" : "transform 500ms cubic-bezier(.2,.8,.2,1)",
+
                     }}
                 >
+                    <div className="absolute -inset-5 scale-[1.03] bg-cover bg-center blur-[5.5px]" style={{ backgroundImage: `url(${Mapa})` }} />
+                    <div className="absolute inset-0 bg-black/7" />
+                </div>
 
-                    {/* Mapa real del mundo */}
-                    <div className="absolute inset-0 overflow-hidden">
-
-                        <div
-                            className="absolute -inset-5 bg-cover bg-center scale-[1.03] blur-[5.5px]"
-                            style={{ backgroundImage: `url(${Mapa})` }}
-                        />
-
-                        <div className="absolute inset-0 bg-black/7" />
-
-                    </div>
-
-
-                    {/* Capa de banderas con zona segura superior */}
+                <div
+                    className={`pointer-events-none absolute inset-0 ${hasPendingRequest ? "blur-sm" : ""}`}
+                    inert={hasPendingRequest}
+                >
                     <div
-                        className={`${hasPendingRequest ? "blur-sm pointer-events-none select-none" : ""}`}
+                        className="absolute inset-0"
                         style={{
-                            position: "absolute",
-                            inset: 0,
-                            clipPath: `inset(${SAFE_ZONE_HEIGHT}px 0 0 0)`,
+                            transform: `translate(${mapOffset.x}px, ${mapOffset.y}px)`,
+
                         }}
                     >
-
                         {mapCommunities.map(({ community, isMyCommunity }, index) => {
-
-                            const position = MAP_POSITIONS[index];
-                            const isHovered = String(hoveredMapCommunityId) === String(community.id);
-                            const isSearchMatch = String(bestDesktopMatchId) === String(community.id);
-                            const isMagnified = isHovered || isSearchMatch;
-
-                            const normalScale = isMyCommunity ? 0.41 : 0.33;
-                            const magnifiedScale = 1.008;
+                            const position = map.positions[index];
+                            const isHovered = hoveredMapCommunityId === community.id;
+                            const isFocused = focusedMapCommunityId === community.id;
+                            const isSearchMatch = bestDesktopMatchId === community.id;
+                            const highlighted = isHovered || isFocused || isSearchMatch;
+                            const restingScale = Math.min(map.hitWidth / 382, map.hitHeight / 550);
+                            const scale = highlighted ? map.zoom : restingScale * (isMyCommunity ? 0.95 : 0.82);
+                            const screenX = position.x + mapOffset.x;
+                            const screenY = position.y + mapOffset.y;
+                            const edgeOpacity = flagOpacity(viewport, { x: screenX, y: screenY }, map.hitWidth, map.hitHeight);
+                            const insetX = 180 * scale + 12;
+                            const insetY = 270 * scale + 8;
+                            const previewX = highlighted
+                                ? Math.min(viewport.width - insetX, Math.max(insetX, screenX)) - screenX : 0;
+                            const previewY = highlighted
+                                ? Math.min(viewport.height - 34 - insetY, Math.max(map.previewTop + insetY, screenY)) - screenY : 0;
+                            const name = community.name || "Comunidad";
 
                             return (
                                 <div
                                     key={community.id}
-                                    className="absolute w-[130px] h-[170px]"
+                                    className="absolute -translate-x-1/2 -translate-y-1/2"
                                     style={{
-                                        left: `${position.left}%`,
-                                        top: `${position.top}%`,
-                                        transform: "translate(-50%, -50%)",
-                                        zIndex: isMagnified ? 100 : isMyCommunity ? 30 : 10,
+                                        left: position.x, top: position.y, width: map.hitWidth, height: map.hitHeight,
+                                        opacity: highlighted && edgeOpacity > 0 ? 1 : edgeOpacity,
+                                        zIndex: isHovered || isFocused ? 30 : highlighted ? 20 : 10,
                                     }}
                                 >
-
-                                    {isMyCommunity && (
-                                        <div
-                                            className="absolute left-1/2 -top-7 z-[110] inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/72 backdrop-blur-md border border-amber-300/35 shadow-xl whitespace-nowrap transition-all duration-200"
-                                            style={{
-                                                opacity: isMagnified ? 0 : 1,
-                                                transform: `translateX(-50%) scale(${isMagnified ? 0.8 : 1})`,
-                                            }}
-                                        >
-                                            <Crown size={11} className="text-amber-300" />
-
-                                            <span className="text-[8px] uppercase tracking-[0.2em] font-black text-amber-100">
-                                                Tu casa
-                                            </span>
-                                        </div>
-                                    )}
-
-
-                                    {isSearchMatch && (
-                                        <>
-                                            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[210px] h-[250px] rounded-full bg-amber-300/12 blur-2xl animate-pulse pointer-events-none" />
-                                            <div className="absolute left-1/2 top-[-52px] -translate-x-1/2 px-3 py-1 rounded-full bg-amber-300 text-black text-[9px] uppercase tracking-[0.16em] font-black shadow-xl whitespace-nowrap z-[120]">
-                                                Coincidencia
-                                            </div>
-                                        </>
-                                    )}
-
-
                                     <div
-                                        data-community-flag="true"
-                                        className="absolute left-1/2 top-1/2 w-[360px] cursor-pointer transition-transform duration-300 ease-out"
+                                        aria-hidden="true"
+                                        className="pointer-events-none absolute left-1/2 top-1/2 w-[360px] text-left drop-shadow-[0_10px_12px_rgba(0,0,0,.72)] transition-transform duration-300 ease-out motion-reduce:transition-none"
                                         style={{
-                                            transform: `translate(-50%, -50%) rotate(${isMagnified ? 0 : position.rotation}deg) scale(${isMagnified ? magnifiedScale : normalScale})`,
-                                            transformOrigin: "center center",
-                                            filter: isMagnified
-                                                ? "drop-shadow(0 22px 26px rgba(0,0,0,.82)) drop-shadow(0 6px 8px rgba(0,0,0,.72))"
-                                                : "drop-shadow(0 12px 13px rgba(0,0,0,.76)) drop-shadow(0 4px 5px rgba(0,0,0,.68))",
+                                            transform: `translate(calc(-50% + ${previewX}px), calc(-50% + ${previewY}px)) rotate(${highlighted ? 0 : position.rotation}deg) scale(${scale})`,
                                         }}
-                                        onMouseEnter={() => setHoveredMapCommunityId(community.id)}
-                                        onMouseLeave={() => setHoveredMapCommunityId(null)}
-                                        onClick={() => handleOpen(community)}
-                                        onKeyDown={(event) => {
-                                            if (event.key === "Enter" || event.key === " ") {
-                                                event.preventDefault();
-                                                handleOpen(community);
-                                            }
-                                        }}
-                                        role="button"
-                                        tabIndex={0}
-                                        title={`Abrir ${community.name || "comunidad"}`}
                                     >
                                         <CommunityCard community={community} />
                                     </div>
-
+                                    <button
+                                        type="button"
+                                        data-community-flag="true"
+                                        aria-label={`Abrir ${name}${isMyCommunity ? ", tu casa" : ""}`}
+                                        className={`absolute inset-0 cursor-pointer rounded-xl focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-amber-300 ${edgeOpacity > 0 ? "pointer-events-auto" : "pointer-events-none"}`}
+                                        onPointerEnter={() => setHoveredMapCommunityId(community.id)}
+                                        onPointerLeave={() => setHoveredMapCommunityId(null)}
+                                        onFocus={event => {
+                                            if (event.currentTarget.matches(":focus-visible")) focusMapFlag(community.id, position);
+                                        }}
+                                        onBlur={() => setFocusedMapCommunityId(null)}
+                                        onClick={() => handleOpen(community)}
+                                    >
+                                        {(highlighted || isMyCommunity) && (
+                                            <span aria-hidden="true" className="pointer-events-none absolute inset-x-2 bottom-1 truncate rounded-md bg-black/80 px-2 py-1 text-xs font-semibold text-white shadow-md">
+                                                {highlighted ? name : "Tu casa"}
+                                            </span>
+                                        )}
+                                    </button>
                                 </div>
                             );
-
                         })}
-
                     </div>
-
                 </div>
-
 
                 {/* Indicador sutil de arrastre */}
                 <div data-map-ui="true" className="absolute left-1/2 bottom-5 -translate-x-1/2 z-[170] flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/10 shadow-xl pointer-events-none">
@@ -746,15 +705,14 @@ function Community() {
 
             <div data-map-ui="true" className="hidden lg:block fixed left-0 right-0 top-0 z-[150] pointer-events-none">
 
-                {/* Degradado protector.
-                    El mapa sigue visible detrás, pero las banderas están recortadas debajo. */}
-                <div className="absolute inset-x-0 top-0 h-[175px] bg-gradient-to-b from-black/48 via-black/24 to-transparent backdrop-blur-[1px] pointer-events-none" />
+                {/* Degradado suave bajo los controles del mapa. */}
+                <div className="absolute inset-x-0 top-0 h-[175px] bg-gradient-to-b from-black/48 via-black/24 to-transparent pointer-events-none" />
 
-                <div className="relative px-3 pt-12 sm:px-6 lg:px-8 pointer-events-auto">
+                <div className="relative px-3 pt-12 sm:px-6 lg:px-16">
 
-                    <div className="flex items-center justify-between gap-6 md:my-15 md:mx-35">
+                    <div ref={mapHeaderRef} className="mx-auto mt-10 flex max-w-[1500px] items-center justify-between gap-6">
 
-                        <div className="">
+                        <div data-map-hotspot className="pointer-events-auto">
 
                             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest mb-2 drop-shadow-[0_3px_5px_rgba(0,0,0,.9)]">
                                 <span>{currentUser.role}</span>
@@ -773,7 +731,7 @@ function Community() {
                         </div>
 
 
-                        <div className="flex items-center gap-3">
+                        <div data-map-hotspot className="pointer-events-auto flex items-center gap-3">
 
                             <div className="relative w-[320px] xl:w-[380px]">
 
@@ -796,11 +754,12 @@ function Community() {
                             </div>
 
 
-                            <Button hidden={!manageComunity} variant="primary" onClick={() => setShowForm(true)} type="button">
+                            {retryCommunityAccess && <Button variant="outline" onClick={loadCommunityData}>Reintentar consulta de acceso</Button>}
+                            {canOpenManager && <Button variant="primary" onClick={() => setShowForm(true)} type="button">
 
                                 <span className="inline-flex items-center gap-2">
 
-                                    Gestiona tu comunidad
+                                    {manageLabel}
 
                                     {manageRequestsCount > 0 && (
                                         <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-red-500 text-white text-[10px] font-bold">
@@ -810,7 +769,7 @@ function Community() {
 
                                 </span>
 
-                            </Button>
+                            </Button>}
 
                         </div>
 
@@ -876,11 +835,11 @@ function Community() {
                             </div>
 
                             <h3 className="mt-4 font-bold">
-                                Aún no tienes casa
+                                {emptyCommunities ? "Todavía no hay comunidades" : "Aún no tienes casa"}
                             </h3>
 
                             <p className="mt-2 text-xs text-white/55">
-                                Explora el territorio y elige una comunidad.
+                                {emptyCommunities ? "Aquí aparecerán las casas de Tierra de Todos." : "Explora el territorio y elige una comunidad."}
                             </p>
 
                         </div>
@@ -932,7 +891,8 @@ function Community() {
                     </div>
 
 
-                    {manageComunity && (
+                    {retryCommunityAccess && <Button variant="outline" onClick={loadCommunityData} className="mt-3">Reintentar consulta de acceso</Button>}
+                    {canOpenManager && (
                         <div className="mt-3">
                             <Button variant="primary" onClick={() => setShowForm(true)} type="button">
 
@@ -954,6 +914,8 @@ function Community() {
 
                 </div>
 
+
+                {emptyCommunities && <p className="rounded-3xl border border-white/10 bg-black/45 p-6 text-center text-white/75">Todavía no hay comunidades.</p>}
 
                 {!loadingCommunities && errorCommunities ? (
 
@@ -1181,7 +1143,7 @@ function Community() {
             />
 
 
-            <CommunityManager isOpen={showForm} onClose={() => setShowForm(false)} />
+            {showForm && <CommunityManager isOpen onClose={() => setShowForm(false)} onSaved={loadCommunityData} />}
 
 
             <CommunityDetailModal
@@ -1192,7 +1154,6 @@ function Community() {
                 onLeave={handleLeaveRequest}
                 hasCommunity={hasCommunity}
                 myCommunity={myCommunity}
-                manageComunity={manageComunity}
             />
 
         </div>
@@ -1204,7 +1165,7 @@ export default Community;
 
 
 
-function CommunityDetailModal({ community, isOpen, onClose, onJoin, onLeave, hasCommunity, myCommunity, manageComunity }) {
+function CommunityDetailModal({ community, isOpen, onClose, onJoin, onLeave, hasCommunity, myCommunity }) {
 
     useEffect(() => {
         if (!isOpen) return;
@@ -1307,7 +1268,7 @@ function CommunityDetailModal({ community, isOpen, onClose, onJoin, onLeave, has
                         </div>
 
                         {hasCommunity && myCommunity?.id === community?.id ? (
-                            !manageComunity ? (
+                            !myCommunity.isLeader ? (
                                 <Button className="mt-6 w-full" variant="cancel" onClick={onLeave}>
                                     Abandonar comunidad
                                 </Button>

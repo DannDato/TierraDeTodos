@@ -21,7 +21,7 @@ function Controls({ children, maxWidthClass = "max-w-[1800px]" }) {
   const [isOpen, setIsOpen] = useState(false);
   const [showAlert, setShowAlert] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
-  const [showMobileQuickControls, setShowMobileQuickControls] = useState(true);
+  const [isAtTop, setIsAtTop] = useState(true);
   const [menuItems, setMenuItems] = useState(fallbackMenuItems);
   const [profileImage, setProfileImage] = useState(() => localStorage.getItem(PROFILE_IMAGE_CACHE_KEY) || UserDefault);
   const [notifications, setNotifications] = useState([]);
@@ -136,7 +136,7 @@ function Controls({ children, maxWidthClass = "max-w-[1800px]" }) {
 
   useEffect(() => {
     scrollContentToTop("auto");
-    setShowMobileQuickControls(true);
+    setIsAtTop(true);
   }, [location.pathname]);
 
   function handleHeadBarClick() {
@@ -161,7 +161,7 @@ function Controls({ children, maxWidthClass = "max-w-[1800px]" }) {
     navigate(path);
     setIsOpen(false);
     setShowNotifications(false);
-    setShowMobileQuickControls(true);
+    setIsAtTop(true);
   };
 
   const handleLogout = async () => {
@@ -183,7 +183,7 @@ function Controls({ children, maxWidthClass = "max-w-[1800px]" }) {
       setShowNotifications(false);
     }
 
-    setShowMobileQuickControls((prev) => (prev === shouldShow ? prev : shouldShow));
+    setIsAtTop((prev) => (prev === shouldShow ? prev : shouldShow));
   };
 
   const markNotificationRead = async (item) => {
@@ -218,7 +218,7 @@ function Controls({ children, maxWidthClass = "max-w-[1800px]" }) {
         onConfirm={handleLogout}
       />
 
-      <header className="absolute top-0 z-[100] w-full bg-black/01 text-[var(--white-color)] md:fixed md:bg-black/50 md:backdrop-blur-md" onClick={handleHeadBarClick}>
+      <header data-dashboard-navbar className={`absolute top-0 z-[100] w-full bg-transparent text-[var(--white-color)] md:fixed md:transition-colors md:duration-300 md:ease-in-out motion-reduce:transition-none ${isAtTop ? "" : "md:bg-[#0f0f0f]"}`} onClick={handleHeadBarClick}>
         <div className={`mx-auto flex h-[76px] w-full items-center justify-between px-4 sm:px-2 ${maxWidthClass}`}>
           <div className="hidden md:flex items-center justify-start">
             <ul className="hidden md:flex items-center justify-start gap-8">
@@ -244,7 +244,7 @@ function Controls({ children, maxWidthClass = "max-w-[1800px]" }) {
           </div>
 
           <div ref={notificationsRef} className="relative ml-auto flex items-center justify-end gap-6 md:gap-8 " onClick={(event) => event.stopPropagation()}>
-            <div className={`flex items-center gap-6 md:gap-8 transition-all duration-300 md:opacity-100 md:translate-y-0 md:pointer-events-auto ${showMobileQuickControls ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2 pointer-events-none"}`}>
+            <div className={`flex items-center gap-6 md:gap-8 transition-all duration-300 md:opacity-100 md:translate-y-0 md:pointer-events-auto ${isAtTop ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2 pointer-events-none"}`}>
               <button
                 type="button"
                 aria-label="Abrir notificaciones"

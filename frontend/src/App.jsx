@@ -40,11 +40,14 @@ import LoadingOverlay from "./components/shared/LoadingOverlay";
 function PostLoginStart() {
   const [target] = React.useState(() => {
     if (sessionStorage.getItem(launcherRequestKey)) return "/launcher-auth";
+    const newsId = sessionStorage.getItem("tdtReturnToNews");
+    if (/^[1-9][0-9]{0,9}$/.test(newsId ?? "")) return `/news?open=${newsId}`;
     return sessionStorage.getItem("tdtReturnToTickets") ? "/tickets" : null;
   });
 
   useEffect(() => {
     if (target === "/tickets") sessionStorage.removeItem("tdtReturnToTickets");
+    if (target?.startsWith("/news?open=")) sessionStorage.removeItem("tdtReturnToNews");
   }, [target]);
 
   return target ? <Navigate to={target} replace /> : <Start />;

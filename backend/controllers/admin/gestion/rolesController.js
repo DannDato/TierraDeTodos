@@ -1,3 +1,5 @@
+import { canManageRole, getActiveRolePermissionKeys, getAdminPermissionScope } from '../../../helpers/adminPermissionScope.js';
+import { notifyLauncherSession } from '../../../helpers/launcherSessions.js';
 import { db, models } from '../../../models/index.js';
 import handleError from '../../../handlers/handleError.js';
 import { applyRolePresetPermissions } from '../../../helpers/applyRolePresetPermissions.js';
@@ -46,6 +48,11 @@ class RolesController {
       if (!['YES', 'NO'].includes(asignable) || !['YES', 'NO'].includes(active)) {
         await transaction.rollback();
         return res.status(400).json({ message: 'Valores inválidos para asignable o active' });
+      }
+
+      if (req.user.account !== 'ACTIVE' || ['ADMIN', 'SUPER-ADMIN'].includes(normalizedRole)) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes crear un rol reservado.' });
       }
 
       const existing = await models.Roles.findOne({ where: { role: normalizedRole }, transaction });
@@ -113,6 +120,11 @@ class RolesController {
       if (!roleRecord) {
         await transaction.rollback();
         return res.status(404).json({ message: 'Role no encontrado' });
+      }
+
+      if (req.user.account !== 'ACTIVE' || !canManageRole(req.user, roleRecord.role)) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes modificar este rol protegido.' });
       }
 
       const nextRole = String(role || roleRecord.role).trim().toUpperCase();
@@ -202,6 +214,11 @@ class RolesController {
         return res.status(404).json({ message: 'Role no encontrado' });
       }
 
+      if (req.user.account !== 'ACTIVE' || !canManageRole(req.user, roleRecord.role)) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes modificar este rol protegido.' });
+      }
+
       if (roleRecord.role === 'USER') {
         await transaction.rollback();
         return res.status(400).json({ message: 'No se puede eliminar el role USER por ser predeterminado' });
@@ -274,23 +291,25 @@ class RolesController {
 
     try {
       const roleId = Number(req.params.id);
-      const rawPermissionKeys = Array.isArray(req.body?.permissionKeys)
-        ? req.body.permissionKeys
-        : [];
+      const rawPermissionKeys = req.body?.permissionKeys;
+      if (!Array.isArray(rawPermissionKeys) || rawPermissionKeys.some(key => typeof key !== 'string' || !key.trim())) {
+        await transaction.rollback();
+        return res.status(400).json({ message: 'permissionKeys debe contener claves de permisos válidas.' });
+      }
 
       if (!roleId) {
         await transaction.rollback();
         return res.status(400).json({ message: 'ID de role inválido' });
       }
 
-      const roleRecord = await models.Roles.findByPk(roleId, { transaction });
+      const roleRecord = await models.Roles.findByPk(roleId, { transaction, lock: true });
       if (!roleRecord) {
         await transaction.rollback();
         return res.status(404).json({ message: 'Role no encontrado' });
       }
 
       const permissionKeys = [...new Set(rawPermissionKeys
-        .map((key) => String(key || '').trim().toLowerCase())
+        .map((key) => key.trim())
         .filter(Boolean))];
 
       const foundPermissions = await models.Permissions.findAll({
@@ -309,6 +328,21 @@ class RolesController {
         });
       }
 
+      const scope = await getAdminPermissionScope(req.user, transaction);
+      if (req.user.account !== 'ACTIVE' || !canManageRole(req.user, roleRecord.role) || roleRecord.role === req.user.role ||
+          !scope.canDelegate(permissionKeys) || !scope.canDelegate(await getActiveRolePermissionKeys(roleRecord.role, transaction))) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes modificar el preset de este rol o delegar esos permisos.' });
+      }
+
+      const users = await models.Users.findAll({ where: { role: roleRecord.role }, attributes: ['id', 'role'], transaction });
+      for (const user of users) {
+        if (!await scope.canManageUser(user)) {
+          await transaction.rollback();
+          return res.status(403).json({ message: 'Hay cuentas en este rol que están fuera de tu alcance.' });
+        }
+      }
+
       await models.PresetPermissions.destroy({
         where: { role: roleRecord.role },
         transaction
@@ -325,12 +359,6 @@ class RolesController {
         );
       }
 
-      const users = await models.Users.findAll({
-        attributes: ['id'],
-        where: { role: roleRecord.role },
-        transaction
-      });
-
       for (const user of users) {
         await applyRolePresetPermissions({
           userId: user.id,
@@ -340,6 +368,7 @@ class RolesController {
       }
 
       await transaction.commit();
+      for (const user of users) notifyLauncherSession(user.id);
 
       await req.logAction({
         accion: 'Permisos preset del role actualizados',
@@ -356,7 +385,7 @@ class RolesController {
         affectedUsers: users.length
       });
     } catch (error) {
-      handleError(res, req, error, 'Error al actualizar permisos del role', transaction);
+      handleError(res, req, error, 'Error al actualizar permisos del role', transaction.finished ? undefined : transaction);
     }
   };
 }

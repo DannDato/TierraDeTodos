@@ -64,6 +64,7 @@ function Profile() {
         // Save email if changed
         if (editEmail !== user.email) {
           await api.patch("/user/profile/email", { newEmail: editEmail });
+          setEmailVerificationCode("");
           setShowEmailVerification(true);
           setEditProfileMode(false);
           setIsSavingProfile(false);
@@ -86,11 +87,12 @@ function Profile() {
       setProfileError("");
       setProfileSuccess("");
       try {
-        await api.post("/user/profile/verify-change", {
+        const { data } = await api.post("/user/profile/verify-change", {
+          type: "email",
           code: emailVerificationCode,
           email: editEmail,
         });
-        setUser((prev) => ({ ...prev, email: editEmail }));
+        setUser((prev) => ({ ...prev, email: data.email }));
         setShowEmailVerification(false);
         setProfileSuccess("Correo verificado y actualizado correctamente.");
       } catch (err) {

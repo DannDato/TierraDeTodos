@@ -492,6 +492,7 @@ function AdminTicketChatModal({ chatData, loading, currentUser, canCloseTicket, 
   const ticket = chatData?.ticket;
   const messages = chatData?.messages ?? [];
   const isOpen = ticket?.statusKey === "ABIERTO";
+  const canReply = chatData?.canReply === true;
 
   const orderedMessages = useMemo(() => {
     return [...messages].sort((a, b) => {
@@ -516,7 +517,7 @@ function AdminTicketChatModal({ chatData, loading, currentUser, canCloseTicket, 
 
   const handleSend = async () => {
     const text = newMessage.trim();
-    if (!text || !ticket || !isOpen) return;
+    if (!text || !ticket || !isOpen || !canReply || sending) return;
 
     try {
       setSending(true);
@@ -700,7 +701,7 @@ function AdminTicketChatModal({ chatData, loading, currentUser, canCloseTicket, 
         </div>
 
         <div className="px-6 py-4 bg-black/10">
-          {isOpen ? (
+          {isOpen && canReply ? (
             <div className="flex items-end gap-3">
               <div className="flex-1">
                 <Textarea
@@ -716,7 +717,7 @@ function AdminTicketChatModal({ chatData, loading, currentUser, canCloseTicket, 
                 variant="primary"
                 className="flex-shrink-0 bg-[var(--secondary-color)] hover:bg-[var(--hover-secondary)] text-white flex items-center gap-1 px-4 py-3"
                 onClick={handleSend}
-                disabled={sending || !newMessage.trim()}
+                disabled={sending || !canReply || !newMessage.trim()}
               >
                 <Send size={16} />
               </Button>
@@ -724,7 +725,8 @@ function AdminTicketChatModal({ chatData, loading, currentUser, canCloseTicket, 
           ) : (
             <div className="flex items-center gap-2 rounded-xl bg-white/7 px-4 py-3 text-[var(--ins-text-gray)] text-sm">
               <Lock size={16} className="flex-shrink-0" />
-              Este ticket está {ticket?.statusKey?.toLowerCase() || "cerrado"}. No se pueden agregar más mensajes.
+              {isOpen ? "Puedes consultar este ticket. Tu cuenta no tiene permiso para responderlo."
+                : `Este ticket está ${ticket?.statusKey?.toLowerCase() || "cerrado"}. No se pueden agregar más mensajes.`}
             </div>
           )}
         </div>

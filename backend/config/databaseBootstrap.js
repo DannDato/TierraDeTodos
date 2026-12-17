@@ -8,6 +8,8 @@ import { up as migrateGamePublicationSeason } from '../migrations/20261211_add_g
 import { up as migrateGamePublicationSettings } from '../migrations/20261211_add_game_publication_settings.js';
 import { up as migrateGameModMetadata } from '../migrations/20261214_add_game_mod_metadata.js';
 import { up as migrateGameGraphicsVariants } from '../migrations/20261214_add_game_graphics_variants.js';
+import { up as migrateNewsReporterId } from '../migrations/20261217_add_news_reporter_id.js';
+import { up as migrateSessionTokenLength } from '../migrations/20261217_expand_session_jwt.js';
 import { db, loadModels, models } from '../models/index.js';
 import { FK_DEFINITIONS, SEED_ORDER } from './databaseBootstrapConfig.js';
 
@@ -107,6 +109,10 @@ export async function initializeDatabase() {
 
             await db.sync(syncOptions);
         }
+        await models.UserGameUuids.sync();
+        await models.LauncherVersions.sync();
+        await migrateNewsReporterId(db.getQueryInterface(), DataTypes);
+        await migrateSessionTokenLength(db.getQueryInterface(), DataTypes);
         // await ensureForeignKeyConstraints();
         // await runModelSeeds();
         dbConnection = true;

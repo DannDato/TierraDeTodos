@@ -17,9 +17,13 @@ function Login() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const returnToTickets = params.get("continue") === "tickets";
+  const newsId = params.get("news");
+  const returnToNews = /^[1-9][0-9]{0,9}$/.test(newsId ?? "") ? newsId : null;
   useEffect(() => {
-    if (returnToTickets && !localStorage.getItem("token")) sessionStorage.setItem("tdtReturnToTickets", "1");
-  }, [returnToTickets]);
+    if (localStorage.getItem("token")) return;
+    if (returnToTickets) sessionStorage.setItem("tdtReturnToTickets", "1");
+    if (returnToNews) sessionStorage.setItem("tdtReturnToNews", returnToNews);
+  }, [returnToTickets, returnToNews]);
   const token = localStorage.getItem("token");
 
   const [loading, setLoading] = useState(false);
@@ -28,7 +32,7 @@ function Login() {
   const [usuarioError, setUsuarioError] = useState(false);
   const [passwordError, setPasswordError] = useState(false);
 
-  if (token) {return <Navigate to={returnToTickets ? "/tickets" : "/start"} replace />;}
+  if (token) {return <Navigate to={returnToNews ? `/news?open=${returnToNews}` : returnToTickets ? "/tickets" : "/start"} replace />;}
 
 
   // Login tradicional

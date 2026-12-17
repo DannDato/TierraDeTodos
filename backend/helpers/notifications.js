@@ -65,9 +65,9 @@ export const NotifyUsers = (userIds, data, req, transaction) => transaction
 
 export const NotifyUser = (userId, data, req, transaction) => NotifyUsers([userId], data, req, transaction);
 
-export const NotifyAll = async (notificationData, req) => {
-  const users = await models.Users.findAll({ attributes: ['id'] });
-  return NotifyUsers(users.map((user) => user.id), notificationData, req);
+export const NotifyAll = async (notificationData, req, transaction) => {
+  const users = await models.Users.findAll({ attributes: ['id'], transaction });
+  return NotifyUsers(users.map((user) => user.id), notificationData, req, transaction);
 };
 
 export const notificationWindowWhere = () => ({

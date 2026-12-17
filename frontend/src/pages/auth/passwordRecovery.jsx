@@ -53,7 +53,7 @@ export default function PasswordRecovery() {
     setLoading(true);
     try {
       await api.post("/auth/request-password-recovery", { email });
-      setSuccess("Correo enviado. Si el correo está registrado, recibirás un enlace para restablecer tu contraseña.");
+      setSuccess("Si el correo está registrado, recibirás un enlace para restablecer tu contraseña.");
       setEmailSent(true);
     } catch (err) {
       setError(err.response?.data?.message || "Error al enviar el correo de recuperación");
@@ -74,8 +74,8 @@ export default function PasswordRecovery() {
       setError("Las contraseñas no coinciden.");
       return;
     }
-    if (password.length < 8) {
-      setError("La contraseña debe tener al menos 8 caracteres.");
+    if (password.length < 8 || new TextEncoder().encode(password).length > 72) {
+      setError("La contraseña debe tener al menos 8 caracteres y ocupar hasta 72 bytes.");
       return;
     }
     setLoading(true);

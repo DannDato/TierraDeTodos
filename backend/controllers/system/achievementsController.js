@@ -1,5 +1,5 @@
 import { Op } from 'sequelize';
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 
 import { models } from '../../models/index.js';
 import handleError from '../../handlers/handleError.js';
@@ -40,51 +40,6 @@ const createS3Client = () => new S3Client({
     secretAccessKey: process.env.R2_SECRET_KEY,
   },
 });
-
-const getPublicBases = () => {
-  const bases = [];
-
-  if (process.env.R2_PUBLIC_URL) {
-    bases.push(process.env.R2_PUBLIC_URL.replace(/\/$/, ''));
-  }
-
-  if (process.env.R2_ENDPOINT && process.env.R2_BUCKET) {
-    bases.push(`${process.env.R2_ENDPOINT}/${process.env.R2_BUCKET}`.replace(/\/$/, ''));
-  }
-
-  return [...new Set(bases)];
-};
-
-const extractR2KeyFromUrl = (fileUrl) => {
-  const rawUrl = String(fileUrl || '').trim();
-  if (!rawUrl) return null;
-
-  const publicBases = getPublicBases();
-  const matchedBase = publicBases.find((base) => rawUrl.startsWith(base));
-  if (matchedBase) {
-    const key = rawUrl.slice(matchedBase.length + 1);
-    return key || null;
-  }
-
-  try {
-    const parsed = new URL(rawUrl);
-    return parsed.pathname.replace(/^\//, '') || null;
-  } catch {
-    return null;
-  }
-};
-
-const deleteR2ObjectByUrl = async (fileUrl) => {
-  const key = extractR2KeyFromUrl(fileUrl);
-  if (!key) return false;
-
-  await createS3Client().send(new DeleteObjectCommand({
-    Bucket: process.env.R2_BUCKET,
-    Key: key,
-  }));
-
-  return true;
-};
 
 class AchievementsController {
   uploadEmblemIcon = async (req, res) => {
@@ -501,14 +456,6 @@ class AchievementsController {
       emblem.name = nextName;
       emblem.description = nextDescription;
 
-      if (emblem.iconUrl && emblem.iconUrl !== nextIconUrl) {
-        try {
-          await deleteR2ObjectByUrl(emblem.iconUrl);
-        } catch (cleanupError) {
-          console.warn(`No se pudo borrar icono anterior del emblema ${emblem.id}: ${cleanupError.message}`);
-        }
-      }
-
       emblem.iconUrl = nextIconUrl;
       emblem.rarity = nextRarity;
       emblem.color = nextColor;
@@ -550,14 +497,6 @@ class AchievementsController {
           linkedGoals,
           linkedUsers
         });
-      }
-
-      if (emblem.iconUrl) {
-        try {
-          await deleteR2ObjectByUrl(emblem.iconUrl);
-        } catch (cleanupError) {
-          console.warn(`No se pudo borrar icono del emblema ${emblem.id}: ${cleanupError.message}`);
-        }
       }
 
       await emblem.destroy();

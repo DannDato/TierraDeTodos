@@ -1,4 +1,5 @@
-﻿import { notifyLauncherSession } from '../helpers/launcherSessions.js';
+﻿import { Op } from 'sequelize';
+import { notifyRevokedSessions } from '../helpers/launcherSessions.js';
 
 export default (sequelize, DataTypes) => {
 
@@ -16,7 +17,7 @@ export default (sequelize, DataTypes) => {
     },
 
     jwt:{
-      type: DataTypes.STRING,
+      type: DataTypes.STRING(512).BINARY,
       allowNull: false
     },
 
@@ -56,7 +57,8 @@ export default (sequelize, DataTypes) => {
 
   Sessions.addHook('afterBulkUpdate', ({ attributes, where, transaction }) => {
     if (attributes.revoked !== true || !Number.isInteger(Number(where?.userId))) return;
-    const notify = () => notifyLauncherSession(where.userId);
+    const ids = Array.isArray(where.id) ? where.id : where.id?.[Op.in] ?? (where.id != null ? [where.id] : null);
+    const notify = () => notifyRevokedSessions(where.userId, ids);
     if (transaction) transaction.afterCommit(notify);
     else notify();
   });

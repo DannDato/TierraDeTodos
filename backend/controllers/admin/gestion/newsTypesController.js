@@ -1,7 +1,10 @@
-import { models } from '../../../models/index.js';
+import { UniqueConstraintError } from 'sequelize';
+import { db, models } from '../../../models/index.js';
 import handleError from '../../../handlers/handleError.js';
 
-const normalizeText = (value) => String(value || '').trim();
+const normalizeText = (value) => typeof value === 'string' ? value.trim() : '';
+const validColor = value => /^#[0-9a-f]{6}$/i.test(value);
+const invalidFields = 'Usa un nombre de hasta 100 caracteres, una descripción de hasta 255 y un color hexadecimal válido.';
 
 class NewsTypesController {
   getAll = async (req, res) => {
@@ -32,8 +35,8 @@ class NewsTypesController {
       const description = normalizeText(req.body?.description) || null;
       const color = normalizeText(req.body?.color) || '#f59e0b';
 
-      if (!name) {
-        return res.status(400).json({ message: 'El nombre es obligatorio.' });
+      if (!name || name.length > 100 || (description?.length ?? 0) > 255 || !validColor(color)) {
+        return res.status(400).json({ message: invalidFields });
       }
 
       const exists = await models.catalog.findOne({ where: { category: 'news_type', key: name } });
@@ -52,6 +55,7 @@ class NewsTypesController {
       });
       return res.status(201).json({ type: created });
     } catch (error) {
+      if (error instanceof UniqueConstraintError) return res.status(409).json({ message: 'Ya existe un tipo con ese nombre.' });
       return handleError(res, req, error, 'Error al crear tipo de noticia');
     }
   };
@@ -59,7 +63,7 @@ class NewsTypesController {
   update = async (req, res) => {
     try {
       const id = Number(req.params.id);
-      if (!id) return res.status(400).json({ message: 'ID invÃ¡lido' });
+      if (!id) return res.status(400).json({ message: 'ID inválido' });
 
       const current = await models.catalog.findOne({ where: { id, category: 'news_type' } });
       if (!current) return res.status(404).json({ message: 'Tipo no encontrado' });
@@ -68,16 +72,15 @@ class NewsTypesController {
       const description = normalizeText(req.body?.description ?? current.detail) || null;
       const color = normalizeText(req.body?.color ?? current.color) || '#f59e0b';
 
-      if (!name) {
-        return res.status(400).json({ message: 'El nombre es obligatorio.' });
+      if (!name || name.length > 100 || (description?.length ?? 0) > 255 || !validColor(color)) {
+        return res.status(400).json({ message: invalidFields });
       }
 
-      const duplicate = await models.catalog.findOne({ where: { category: 'news_type', key: name } });
+      const duplicate = await models.catalog.findOne({ where: { category: 'news_type', name } });
       if (duplicate && duplicate.id !== current.id) {
         return res.status(409).json({ message: 'Ya existe un tipo con ese nombre.' });
       }
 
-      current.key = name;
       current.name = name;
       current.detail = description;
       current.color = color;
@@ -101,17 +104,17 @@ class NewsTypesController {
   remove = async (req, res) => {
     try {
       const id = Number(req.params.id);
-      if (!id) return res.status(400).json({ message: 'ID invÃ¡lido' });
+      if (!id) return res.status(400).json({ message: 'ID inválido' });
 
-      const current = await models.catalog.findOne({ where: { id, category: 'news_type' } });
-      if (!current) return res.status(404).json({ message: 'Tipo no encontrado' });
-
-      const inUse = await models.news.findOne({ where: { type: current.key } });
-      if (inUse) {
-        return res.status(409).json({ message: 'No se puede eliminar un tipo que ya estÃ¡ en uso por noticias.' });
-      }
-
-      await current.destroy();
+      const result = await db.transaction(async transaction => {
+        const current = await models.catalog.findOne({ where: { id, category: 'news_type' }, transaction, lock: true });
+        if (!current) return 404;
+        if (current.immutable || await models.news.findOne({ where: { type: current.key }, transaction })) return 409;
+        await current.destroy({ transaction });
+        return 200;
+      });
+      if (result === 404) return res.status(404).json({ message: 'Tipo no encontrado.' });
+      if (result === 409) return res.status(409).json({ message: 'No se puede eliminar un tipo del sistema o en uso.' });
       await req.logAction({
         accion: 'Tipo de noticia eliminado correctamente',
         apartado: 'Gestion',

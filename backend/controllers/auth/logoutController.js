@@ -3,7 +3,7 @@ import { Op } from 'sequelize';
 
 class LogoutController {
   logout = async (req, res) => {
-    const { allDevices = false } = req.body || {};
+    const allDevices = req.body?.allDevices === true;
 
   try {
     let affectedRows = 0;

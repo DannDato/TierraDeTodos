@@ -1,3 +1,4 @@
+import { getOwnedR2ImageKey } from '../../helpers/r2ImageKey.js';
 import { S3Client, DeleteObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import handleError from '../../handlers/handleError.js';
 import { models } from '../../models/index.js';
@@ -20,21 +21,14 @@ class StreamerController {
       : `${process.env.R2_ENDPOINT}/${process.env.R2_BUCKET}`.replace(/\/$/, '');
   };
 
-  deleteByPublicUrl = async (url) => {
-    const imageUrl = String(url || '');
-    const publicBase = process.env.R2_PUBLIC_URL
-      ? process.env.R2_PUBLIC_URL.replace(/\/$/, '')
-      : '';
-
-    if (!publicBase || !imageUrl.startsWith(publicBase)) return;
-
-    const key = imageUrl.slice(publicBase.length + 1);
+  deleteByPublicUrl = async (url, userId) => {
+    const key = getOwnedR2ImageKey(url, { folder: 'streamers', ownerId: userId, stem: 'streamer' });
     if (!key) return;
-
-    await this.s3().send(new DeleteObjectCommand({
-      Bucket: process.env.R2_BUCKET,
-      Key: key,
-    }));
+    try {
+      await this.s3().send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }));
+    } catch (error) {
+      console.warn('No se pudo borrar la imagen anterior del streamer %s: %s', userId, error.message);
+    }
   };
 
   uploadImage = async (file, userId) => {
@@ -93,14 +87,11 @@ class StreamerController {
       }
 
       let current = await models.streamer.findOne({ where: { userID } });
-      let image = current?.image || null;
+      const previous = current?.image || null;
+      let image = previous;
 
       if (req.file) {
-        const nextImage = await this.uploadImage(req.file, userID);
-        if (image && image !== nextImage) {
-          await this.deleteByPublicUrl(image);
-        }
-        image = nextImage;
+        image = await this.uploadImage(req.file, userID);
       } else if (imageInput) {
         image = imageInput;
       }
@@ -135,6 +126,7 @@ class StreamerController {
         communityName,
       });
 
+      if (previous !== image) await this.deleteByPublicUrl(previous, userID);
       await req.logAction({
         accion: 'Perfil de streamer actualizado',
         apartado: 'Streamer',

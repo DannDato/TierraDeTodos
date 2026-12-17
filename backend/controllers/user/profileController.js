@@ -1,17 +1,25 @@
 
 import { db } from '../../models/index.js';
+import { revokeDeviceSessions } from '../../helpers/deviceSessions.js';
 import generateDeviceHash from '../../utils/generateDeviceHash.js';
 import handleError from '../../handlers/handleError.js';
 import { addPublicCommunity, PUBLIC_COMMUNITY_FIELDS, PUBLIC_COMMUNITY_JOIN } from '../../helpers/publicCommunity.js';
-import crypto from 'crypto';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { models } from '../../models/index.js';
 import { getEquippedEmblemsByUser } from '../../helpers/getEquippedEmblems.js';
 import { Op } from 'sequelize';
 import saveLocation from '../../helpers/saveLocation.js';
 
-function generateVerifyCode() {
-    return Math.floor(100000 + Math.random() * 900000).toString();
+const emailChangeLifetime = 30 * 60_000;
+const emailCodeDigest = (userId, email, code) => createHmac('sha256', process.env.JWT_SECRET)
+    .update(JSON.stringify(['email-change', userId, email, code])).digest('hex');
+
+function verifyEmailCode(pending, code) {
+    const saved = pending.verifyCode;
+    if (typeof saved !== 'string') return false;
+    const expected = /^\d{6}$/.test(saved) ? code : emailCodeDigest(pending.userId, pending.newEmail, code);
+    return saved.length === expected.length && timingSafeEqual(Buffer.from(saved, 'ascii'), Buffer.from(expected, 'ascii'));
 }
 
 async function sendVerifyMail(to, code, type = 'email') {
@@ -127,31 +135,39 @@ class ProfileController {
     requestEmailChange = async (req, res) => {
         try {
             const userId = req.user.id;
-            const { newEmail } = req.body;
-            if (!newEmail || typeof newEmail !== 'string') {
-                return res.status(400).json({ message: 'Correo invÃ¡lido' });
+            const input = req.body?.newEmail;
+            const newEmail = typeof input === 'string' ? input.trim().toLowerCase() : '';
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail) || newEmail.length > 254) {
+                return res.status(400).json({ message: 'Correo inválido.' });
             }
-            // Verifica que no exista ya ese correo
-            const exists = await models.Users.findOne({ where: { email: newEmail } });
-            if (exists) {
-                return res.status(409).json({ message: 'Ese correo ya estÃ¡ en uso' });
-            }
-            // Genera cÃ³digo y guarda en user_mails
-            const verifyCode = generateVerifyCode();
-            const expiresAt = new Date(Date.now() + 30 * 60 * 1000); // 30 minutos
-            await models.UserMails.create({ userId, newEmail, verifyCode, expiresAt });
-            await sendVerifyMail(newEmail, verifyCode, 'email');
-            await req.logAction({
-                accion: 'Solicitud de cambio de correo iniciada',
-                apartado: 'Perfil',
-                userId,
-                username: req.user?.username,
-                valor: `newEmail=${newEmail}`,
-                type: 'info'
+
+            const issuance = await db.transaction(async transaction => {
+                await models.Users.findByPk(userId, { attributes: ['id'], transaction, lock: true });
+                if (await models.Users.findOne({ where: { email: newEmail }, attributes: ['id'], transaction })) {
+                    return { status: 409, message: 'Ese correo ya está en uso.' };
+                }
+                const now = Date.now();
+                const recent = await models.UserMails.findOne({ where: { userId, createdAt: { [Op.gt]: new Date(now - 60_000) } }, transaction });
+                if (recent) return { status: 429, message: 'Espera un minuto antes de solicitar otro código.' };
+
+                const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+                await models.UserMails.update({ expiresAt: new Date(now) }, { where: { userId, verified: false, expiresAt: { [Op.gt]: new Date(now) } }, transaction });
+                const pending = await models.UserMails.create({
+                    userId, newEmail, verifyCode: emailCodeDigest(userId, newEmail, code), expiresAt: new Date(now + emailChangeLifetime),
+                }, { transaction });
+                return { pending, code };
             });
-            return res.json({ message: 'Se enviÃ³ un cÃ³digo de verificaciÃ³n al nuevo correo' });
-        } catch (err) {
-            return handleError(res, req, err, 'Error al iniciar cambio de correo');
+            if (!issuance.pending) return res.status(issuance.status).json({ message: issuance.message });
+            try {
+                await sendVerifyMail(newEmail, issuance.code);
+            } catch (error) {
+                await issuance.pending.update({ expiresAt: new Date() });
+                throw error;
+            }
+            await req.logAction({ accion: 'Solicitud de cambio de correo iniciada', apartado: 'Perfil', userId, type: 'info' });
+            return res.json({ message: 'Se envió un código de verificación al nuevo correo.' });
+        } catch (error) {
+            return handleError(res, req, error, 'Error al iniciar cambio de correo');
         }
     };
 
@@ -200,31 +216,43 @@ class ProfileController {
 
     // POST /profile/verify-change
     verifyProfileChange = async (req, res) => {
+        const { code, type, email } = req.body ?? {};
+        if (type !== 'email' || typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) {
+            return res.status(400).json({ message: 'Ingresa el código de seis dígitos.' });
+        }
+        const userId = req.user.id;
         try {
-            const userId = req.user.id;
-            const { code, type } = req.body;
-            if (!code || !type) return res.status(400).json({ message: 'Faltan datos' });
-            if (type === 'email') {
-                const pending = await models.UserMails.findOne({ where: { userId, verifyCode: code, verified: false, expiresAt: { [models.Sequelize.Op.gt]: new Date() } } });
-                if (!pending) return res.status(400).json({ message: 'CÃ³digo invÃ¡lido o expirado' });
-                // Actualiza el correo real
-                await models.Users.update({ email: pending.newEmail }, { where: { id: userId } });
-                pending.verified = true;
-                await pending.save();
-                await req.logAction({
-                    accion: 'Correo actualizado correctamente',
-                    apartado: 'Perfil',
-                    userId,
-                    username: req.user?.username,
-                    valor: `newEmail=${pending.newEmail}`,
-                    type: 'info'
+            const result = await db.transaction(async transaction => {
+                const user = await models.Users.findByPk(userId, { transaction, lock: true });
+                const pending = await models.UserMails.findOne({
+                    where: { userId, verified: false, expiresAt: { [Op.gt]: new Date() } },
+                    order: [['id', 'DESC']], transaction, lock: true,
                 });
-                return res.json({ message: 'Correo actualizado correctamente' });
-            } else {
-                return res.status(400).json({ message: 'Tipo invÃ¡lido' });
-            }
-        } catch (err) {
-            return handleError(res, req, err, 'Error al verificar el cambio');
+                const action = 'VERIFY-EMAIL-CHANGE';
+                const denied = { status: 400, message: 'Código inválido o expirado.' };
+                if (!user || !pending) return denied;
+                const attempts = await models.Attempts.count({
+                    where: { user: userId, action_type: action, createdAt: { [Op.gte]: pending.createdAt } }, transaction,
+                });
+                if (attempts >= 5) return { status: 429, message: 'Demasiados intentos. Solicita un código nuevo.' };
+                if ((typeof email === 'string' && email.trim().toLowerCase() !== pending.newEmail) || !verifyEmailCode(pending, code.trim())) {
+                    await models.Attempts.create({ user: userId, action_type: action, status: 'FAILED' }, { transaction });
+                    return denied;
+                }
+                if (await models.Users.findOne({ where: { email: pending.newEmail, id: { [Op.ne]: userId } }, attributes: ['id'], transaction })) {
+                    return { status: 409, message: 'Ese correo ya está en uso.' };
+                }
+                await user.update({ email: pending.newEmail }, { transaction });
+                await pending.update({ verified: true }, { transaction });
+                await models.UserTokens.update({ used: true }, { where: { userId, type: 'password_recovery', used: false }, transaction });
+                return { email: user.email };
+            });
+            if (!result.email) return res.status(result.status).json({ message: result.message });
+            await req.logAction({ accion: 'Correo actualizado correctamente', apartado: 'Perfil', userId, type: 'info' });
+            return res.json({ message: 'Correo actualizado correctamente.', email: result.email });
+        } catch (error) {
+            if (error.name === 'SequelizeUniqueConstraintError') return res.status(409).json({ message: 'Ese correo ya está en uso.' });
+            return handleError(res, req, error, 'Error al verificar el cambio de correo');
         }
     };
   profile = async (req, res) => {
@@ -371,12 +399,8 @@ class ProfileController {
                 return res.status(404).json({ message: 'Dispositivo no encontrado' });
             }
 
-            const isCurrent = device.device_hash === req.device?.hash;
-
-            await models.Sessions.update(
-                { revoked: true },
-                { where: { userId, device: device.device_hash, revoked: false } }
-            );
+            const revokedIds = await revokeDeviceSessions(userId, device);
+            const isCurrent = revokedIds.some(id => Number(id) === Number(req.session.id));
 
             await req.logAction({
                 accion: 'Sesión de dispositivo revocada',
@@ -393,7 +417,7 @@ class ProfileController {
 
             return res.status(200).json({ message: 'Sesión cerrada correctamente en ese dispositivo', redirectToLogin: false });
         } catch (error) {
-            return handleError(res, error, req, 'Error al revocar dispositivo', 'Perfil');
+            return handleError(res, req, error, 'Error al revocar dispositivo');
         }
     };
 }

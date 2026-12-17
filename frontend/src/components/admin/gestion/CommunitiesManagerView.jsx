@@ -315,6 +315,7 @@ function CommunityDetailModal({ item, onClose, onSave, onDelete, isSaving }) {
   const [tab, setTab] = useState("info"); // "info" | "members"
   const [memberOptions, setMemberOptions] = useState({ roles: [], statuses: [] });
   const [optionsLoading, setOptionsLoading] = useState(false);
+  const [optionsError, setOptionsError] = useState("");
   const [bulkRole, setBulkRole] = useState("");
   const [bulkStatus, setBulkStatus] = useState("");
   const [isApplying, setIsApplying] = useState(false);
@@ -334,13 +335,15 @@ function CommunityDetailModal({ item, onClose, onSave, onDelete, isSaving }) {
     const load = async () => {
       try {
         setOptionsLoading(true);
+        setOptionsError("");
         const { data } = await api.get(`/admin/communities/${item.id}/member-options`);
         setMemberOptions({
           roles: Array.isArray(data?.roles) ? data.roles : [],
           statuses: Array.isArray(data?.statuses) ? data.statuses : [],
         });
-      } catch (_e) {
+      } catch (error) {
         setMemberOptions({ roles: [], statuses: [] });
+        setOptionsError(error.response?.status === 403 ? "Necesitas permiso para editar usuarios y aplicar acciones masivas." : "No se pudieron cargar las opciones. Cambia de pestaña y vuelve a intentar.");
       } finally {
         setOptionsLoading(false);
       }
@@ -549,6 +552,8 @@ function CommunityDetailModal({ item, onClose, onSave, onDelete, isSaving }) {
             <div className="flex-1 min-h-0">
               {optionsLoading ? (
                 <p className="text-sm text-[var(--ins-text-gray)] text-center py-8">Cargando opciones...</p>
+              ) : optionsError ? (
+                <p role="alert" className="text-sm text-red-300 py-5">{optionsError}</p>
               ) : (
                 <div className="space-y-5 max-h-[calc(80dvh-280px)] overflow-y-auto tdt-scrollbar">
                   <p className="text-xs text-[var(--ins-text-gray)] leading-relaxed">
@@ -613,9 +618,9 @@ function CommunityDetailModal({ item, onClose, onSave, onDelete, isSaving }) {
                 variant="primary"
                 className="w-full flex items-center justify-center gap-2 bg-[var(--secondary-color)] hover:bg-[var(--hover-secondary)] text-white disabled:opacity-40"
                 onClick={requestBulkAction}
-                disabled={isApplying || (!bulkRole && !bulkStatus)}
+                disabled={isApplying || Boolean(optionsError) || (!bulkRole && !bulkStatus)}
               >
-                Aplicar a todos los miembros
+                Aplicar a los miembros
               </Button>
             </div>
           </>

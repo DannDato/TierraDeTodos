@@ -1,3 +1,4 @@
+import { isSuperAdmin } from '../../../helpers/adminPermissionScope.js';
 import { db, models } from '../../../models/index.js';
 import handleError from '../../../handlers/handleError.js';
 
@@ -133,6 +134,11 @@ class PermissionsController {
 
       const oldKey = permissionRecord.key;
       const keyChanged = oldKey !== nextKey;
+
+      if (req.user.account !== 'ACTIVE' || ((keyChanged || nextActive !== permissionRecord.active) && !isSuperAdmin(req.user))) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'Solo un superadministrador puede cambiar la clave o el estado del permiso.' });
+      }
 
       if (keyChanged) {
         const duplicated = await models.Permissions.findOne({ where: { key: nextKey }, transaction });

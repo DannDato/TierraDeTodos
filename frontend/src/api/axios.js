@@ -39,7 +39,9 @@ api.interceptors.response.use(
       error.message = "El servidor está tardando demasiado en responder. Revisa tu conexión.";
     }
     // si ya no esta loggeado lo redirecciona
-    if (error.response?.status === 401) {
+    const currentToken = localStorage.getItem("token");
+    const sentAuth = error.config?.headers?.get?.("Authorization");
+    if (error.response?.status === 401 && currentToken && sentAuth === `Bearer ${currentToken}`) {
       // Limpiamos el token para que el frontend no intente usarlo más
       localStorage.removeItem("token");
       localStorage.removeItem("user"); 

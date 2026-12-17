@@ -21,7 +21,15 @@ function subscribe(token, listener) {
         for (const callback of listeners) callback(data);
       });
       socket.addEventListener("close", ({ code }) => {
-        if (!listeners.size || code === 4001) return;
+        if (!listeners.size) return;
+        if (code === 4001) {
+          if (localStorage.getItem('token') === token) {
+            localStorage.removeItem('token');
+            localStorage.removeItem('user');
+            location.replace('/login');
+          }
+          return;
+        }
         retry = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 30_000);
       });

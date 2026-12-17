@@ -260,32 +260,22 @@ class TicketsController {
 
       if (!ticketId) return res.status(400).json({ message: 'ID invÃ¡lido' });
 
-      const ticket = await models.tickets.findOne({
-        where: { id: ticketId, userId }
-      });
-
-      if (!ticket) return res.status(404).json({ message: 'Ticket no encontrado' });
-
-      if (ticket.statusKey !== 'ABIERTO') {
-        return res.status(403).json({
-          message: 'No se pueden agregar mensajes a un ticket cerrado o rechazado'
-        });
-      }
-
       const message = normalizeText(req.body?.message);
       if (!message) return res.status(400).json({ message: 'El mensaje no puede estar vacÃ­o' });
       if (message.length > MAX_MESSAGE) return res.status(400).json({ message: `El mensaje no puede superar ${MAX_MESSAGE} caracteres` });
 
-      const created = await models.tickets_messages.create({
-        ticketId,
-        userId,
-        authorUsername: req.user.username,
-        authorRole: 'USER',
-        sourceScreen: 'TICKETS',
-        seenByUser: true,
-        seenByAdmin: false,
-        message
+      const outcome = await db.transaction(async transaction => {
+        const ticket = await models.tickets.findOne({ where: { id: ticketId, userId }, transaction, lock: true });
+        if (!ticket) return { status: 404, message: 'Ticket no encontrado.' };
+        if (ticket.statusKey !== 'ABIERTO') return { status: 409, message: 'El ticket debe estar abierto.' };
+        const created = await models.tickets_messages.create({
+          ticketId, userId, authorUsername: req.user.username, authorRole: 'USER',
+          sourceScreen: 'TICKETS', seenByUser: true, seenByAdmin: false, message,
+        }, { transaction });
+        return { ticket, created };
       });
+      if (!outcome.ticket) return res.status(outcome.status).json({ message: outcome.message });
+      const { ticket, created } = outcome;
 
       notifyTicketChanged(ticket);
       await req.logAction({

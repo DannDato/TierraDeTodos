@@ -6,6 +6,7 @@ import {
   Settings,
   Database,
   Package,
+  Download,
   Smartphone,
   Award,
   Menu,
@@ -26,6 +27,7 @@ import MenuManagerView from "../../components/admin/gestion/MenuManagerView";
 import AchievementsManagerView from "../../components/admin/gestion/AchievementsManagerView";
 import GameVersionsManagerView from "../../components/admin/gestion/GameVersionsManagerView";
 import GameModsManagerView from "../../components/admin/gestion/GameModsManagerView";
+import LauncherManagerView from "../../components/admin/gestion/LauncherManagerView";
 import LoadingOverlay from "../../components/shared/LoadingOverlay";
 import api from "../../api/axios";
 
@@ -85,6 +87,7 @@ function Gestion() {
       items: [
         { id: "gameVersions", label: "Publicación", icon: <Database size={18} /> },
         { id: "gameMods", label: "Mods", icon: <Package size={18} /> },
+        { id: "launcher", label: "Launcher", icon: <Download size={18} /> },
       ],
     }] : []),
     {
@@ -222,6 +225,7 @@ function Gestion() {
             <div className="flex-1 bg-black/10 border border-white/10 rounded-[2rem] flex flex-col relative min-w-0">
             <div className="p-8">
               {activeSection === "gameVersions" && canManageGameVersions && <GameVersionsManagerView />}
+              {activeSection === "launcher" && canManageGameVersions && <LauncherManagerView />}
               {activeSection === "gameMods" && canManageGameVersions && <GameModsManagerView />}
               {activeSection === "editions" && <EditionsManagerView />}
                 {activeSection === "achievements" && <AchievementsManagerView />}

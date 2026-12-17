@@ -1,9 +1,8 @@
-import jwt from 'jsonwebtoken';
 import { models, } from '../../models/index.js';
 import { Op } from 'sequelize';
 import generateDeviceHash from '../../utils/generateDeviceHash.js';
 import { createAccessCode } from '../../helpers/createCodes.js';
-import { CreateSession } from '../../helpers/CreateSession.js';
+import { CreateSession, issueSessionToken } from '../../helpers/CreateSession.js';
 import { getActualEdition } from '../../utils/getEdition.js';
 import bcrypt from 'bcrypt';
 import { incrementStat } from '../../helpers/achievementEngine.js';
@@ -244,19 +243,12 @@ class AuthenticateController {
         const geo = await saveLocation(user.id, req.ip);
         
         // Generar token JWT
-        const token = jwt.sign(
-            {
-                userId: user.id,
-                username: user.username,
-                role: user.role
-            },
-            process.env.JWT_SECRET,
-            { expiresIn: "1d" }
-        );
+        const token = issueSessionToken(user.id);
         
         await CreateSession({
             token,
             userId: user.id,
+            expectedPassword: user.password,
             req
         });
 

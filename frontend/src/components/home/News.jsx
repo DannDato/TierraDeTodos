@@ -29,7 +29,7 @@ export default function News() {
       const rawDate = item?.fecha || item?.createdAt;
       const safeDate = rawDate ? new Date(rawDate) : null;
       const dateLabel = safeDate && !Number.isNaN(safeDate.getTime())
-        ? safeDate.toLocaleDateString("es-MX", { year: "numeric", month: "short", day: "2-digit" })
+        ? safeDate.toLocaleDateString("es-MX", { year: "numeric", month: "short", day: "2-digit", timeZone: "UTC" })
         : "Sin fecha";
 
       return {
@@ -46,7 +46,7 @@ export default function News() {
   const openNews = (newsId) => {
     const token = localStorage.getItem("token");
     if (!token) {
-      navigate("/login");
+      navigate(newsId ? `/login?news=${encodeURIComponent(String(newsId))}` : "/login");
       return;
     }
 

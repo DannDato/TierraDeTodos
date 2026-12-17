@@ -52,6 +52,15 @@ export function notifyLauncherSession(userId) {
   }
 }
 
+export function notifyRevokedSessions(userId, sessionIds) {
+  const selected = sessionIds && new Set(sessionIds.map(Number));
+  for (const socket of subscriptions.get(Number(userId)) ?? []) {
+    if (selected && !selected.has(socket.sessionId)) continue;
+    reportSubscribers.delete(socket);
+    if (socket.readyState === WebSocket.OPEN) socket.close(4001, 'Session revoked');
+  }
+}
+
 export function attachLauncherSessions(server, path) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
 
@@ -91,6 +100,7 @@ export function attachLauncherSessions(server, path) {
         if (socket.readyState !== WebSocket.OPEN) return;
         clearTimeout(deadline);
         userId = Number(request.user.id);
+        socket.sessionId = Number(request.session.id);
         const peers = subscriptions.get(userId) ?? new Set();
         peers.add(socket);
         subscriptions.set(userId, peers);

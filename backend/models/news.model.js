@@ -31,6 +31,11 @@
       type: DataTypes.TEXT,
       allowNull: true
     },
+    reporterId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      field: 'reporter_id',
+    },
     Reporter: {
       type: DataTypes.STRING,
       allowNull: false,

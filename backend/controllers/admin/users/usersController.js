@@ -1,3 +1,4 @@
+import { getAdminPermissionScope } from '../../../helpers/adminPermissionScope.js';
 import { notifyLauncherSession } from '../../../helpers/launcherSessions.js';
 import { db, models } from '../../../models/index.js';
 import { QueryTypes } from 'sequelize';
@@ -322,10 +323,16 @@ class UsersController {
         return res.status(400).json({ message: 'ID de usuario inválido' });
       }
 
-      const user = await models.Users.findByPk(userId, { transaction });
+      const user = await models.Users.findByPk(userId, { transaction, lock: true });
       if (!user) {
         await transaction.rollback();
         return res.status(404).json({ message: 'Usuario no encontrado' });
+      }
+
+      const scope = await getAdminPermissionScope(req.user, transaction);
+      if (!await scope.canManageUser(user)) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes administrar los permisos, el rol o el estatus de esta cuenta.' });
       }
 
       if (user.role !== role) {
@@ -336,6 +343,15 @@ class UsersController {
           await transaction.rollback();
           return res.status(400).json({ message: 'Asignación de role inválida' });
         }
+        if (!await scope.canAssignRole(role)) {
+          await transaction.rollback();
+          return res.status(403).json({ message: 'No puedes asignar este rol y sus permisos.' });
+        }
+      }
+
+      if (user.role === role) {
+        await transaction.commit();
+        return res.status(200).json({ message: 'El usuario ya tiene este rol.', role });
       }
 
       user.role = role;
@@ -348,6 +364,7 @@ class UsersController {
       });
 
       await transaction.commit();
+      notifyLauncherSession(userId);
 
       await req.logAction({
         accion: 'Role de usuario actualizado con preset de permisos',
@@ -365,7 +382,7 @@ class UsersController {
       });
 
     } catch (error) {
-      await transaction.rollback();
+      if (!transaction.finished) await transaction.rollback();
 
       await req.logAction({
         accion: 'Error al actualizar role de usuario',
@@ -399,10 +416,16 @@ class UsersController {
         return res.status(400).json({ message: 'Estatus inválido' });
       }
 
-      const user = await models.Users.findByPk(userId, { transaction });
+      const user = await models.Users.findByPk(userId, { transaction, lock: true });
       if (!user) {
         await transaction.rollback();
         return res.status(404).json({ message: 'Usuario no encontrado' });
+      }
+
+      const scope = await getAdminPermissionScope(req.user, transaction);
+      if (!await scope.canManageUser(user)) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes administrar los permisos, el rol o el estatus de esta cuenta.' });
       }
 
       const actualRole = user.role;
@@ -413,6 +436,10 @@ class UsersController {
         if (!role || !assignableRoleSet.has(role)) {
           await transaction.rollback();
           return res.status(400).json({ message: 'Asignación de role inválida' });
+        }
+        if (!await scope.canAssignRole(role)) {
+          await transaction.rollback();
+          return res.status(403).json({ message: 'No puedes asignar este rol y sus permisos.' });
         }
       }
 
@@ -479,7 +506,7 @@ class UsersController {
       }
 
       await transaction.commit();
-      if (statusChanged) notifyLauncherSession(userId);
+      if (statusChanged || roleChanged) notifyLauncherSession(userId);
 
       await req.logAction({
         accion: 'Datos de usuario actualizados',
@@ -501,7 +528,7 @@ class UsersController {
         statusChanged
       });
     } catch (error) {
-      await transaction.rollback();
+      if (!transaction.finished) await transaction.rollback();
 
       await req.logAction({
         accion: 'Error al actualizar datos de usuario',
@@ -528,15 +555,21 @@ class UsersController {
         return res.status(400).json({ message: 'ID de usuario inválido' });
       }
 
-      if (!Array.isArray(permissionKeys)) {
+      if (!Array.isArray(permissionKeys) || permissionKeys.some(key => typeof key !== 'string' || !key.trim())) {
         await transaction.rollback();
         return res.status(400).json({ message: 'permissionKeys debe ser un arreglo' });
       }
 
-      const user = await models.Users.findByPk(userId, { transaction });
+      const user = await models.Users.findByPk(userId, { transaction, lock: true });
       if (!user) {
         await transaction.rollback();
         return res.status(404).json({ message: 'Usuario no encontrado' });
+      }
+
+      const scope = await getAdminPermissionScope(req.user, transaction);
+      if (!await scope.canManageUser(user)) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes administrar los permisos, el rol o el estatus de esta cuenta.' });
       }
 
       const uniquePermissionKeys = [...new Set(permissionKeys)].filter(Boolean);
@@ -556,6 +589,11 @@ class UsersController {
           message: 'Permisos inválidos enviados',
           invalidPermissionKeys
         });
+      }
+
+      if (!scope.canDelegate(uniquePermissionKeys)) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'Solo puedes otorgar permisos activos que tú tienes.' });
       }
 
       await models.UserPermissions.destroy({
@@ -586,7 +624,7 @@ class UsersController {
         permissionKeys: uniquePermissionKeys
       });
     } catch (error) {
-      await transaction.rollback();
+      if (!transaction.finished) await transaction.rollback();
 
       await req.logAction({
         accion: 'Error al actualizar permisos de usuario',

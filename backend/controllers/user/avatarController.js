@@ -1,3 +1,4 @@
+import { getOwnedR2ImageKey } from '../../helpers/r2ImageKey.js';
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import path from "path";
 import handleError from '../../handlers/handleError.js';
@@ -37,41 +38,8 @@ class AvatarController {
         });
     };
 
-    getPublicBases = () => {
-        const bases = [];
-
-        if (process.env.R2_PUBLIC_URL) {
-            bases.push(process.env.R2_PUBLIC_URL.replace(/\/$/, ''));
-        }
-
-        if (process.env.R2_ENDPOINT && process.env.R2_BUCKET) {
-            bases.push(`${process.env.R2_ENDPOINT}/${process.env.R2_BUCKET}`.replace(/\/$/, ''));
-        }
-
-        return [...new Set(bases)];
-    };
-
-    extractR2KeyFromUrl = (fileUrl) => {
-        const rawUrl = String(fileUrl || '').trim();
-        if (!rawUrl) return null;
-
-        const publicBases = this.getPublicBases();
-        const matchedBase = publicBases.find((base) => rawUrl.startsWith(base));
-        if (matchedBase) {
-            const key = rawUrl.slice(matchedBase.length + 1);
-            return key || null;
-        }
-
-        try {
-            const parsed = new URL(rawUrl);
-            return parsed.pathname.replace(/^\//, '') || null;
-        } catch {
-            return null;
-        }
-    };
-
-    deleteAvatarObjectByUrl = async (fileUrl) => {
-        const key = this.extractR2KeyFromUrl(fileUrl);
+    deleteAvatarObjectByUrl = async (fileUrl, userId) => {
+        const key = getOwnedR2ImageKey(fileUrl, { folder: 'avatars', ownerId: userId, stem: 'avatar' });
         if (!key) return false;
 
         await this.s3().send(new DeleteObjectCommand({
@@ -142,7 +110,7 @@ class AvatarController {
             for (const previousRow of previousRows) {
                 if (!previousRow?.img) continue;
                 try {
-                    await this.deleteAvatarObjectByUrl(previousRow.img);
+                    await this.deleteAvatarObjectByUrl(previousRow.img, userId);
                 } catch (cleanupError) {
                     console.warn(`No se pudo borrar avatar anterior en S3 para user ${userId}: ${cleanupError.message}`);
                 }
@@ -227,7 +195,7 @@ class AvatarController {
             for (const row of rows) {
                 if (!row?.img) continue;
                 try {
-                    await this.deleteAvatarObjectByUrl(row.img);
+                    await this.deleteAvatarObjectByUrl(row.img, userId);
                 } catch (cleanupError) {
                     console.warn(`No se pudo borrar avatar en S3 para user ${userId}: ${cleanupError.message}`);
                 }

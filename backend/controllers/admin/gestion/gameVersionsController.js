@@ -126,7 +126,7 @@ export async function signForgeUpload(req, res) {
   return signReleaseUpload(res, key, size, 'application/java-archive');
 }
 
-async function signReleaseUpload(res, key, size, contentType) {
+export async function signReleaseUpload(res, key, size, contentType) {
   res.set('Cache-Control', 'private, no-store');
   const client = createR2Client();
   try {

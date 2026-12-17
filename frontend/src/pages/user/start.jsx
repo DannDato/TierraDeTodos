@@ -47,12 +47,43 @@ const mockAlerts = [
   // }
 ];
 
+const downloadAnimationMs = 1100;
+
+function DownloadAnimation() {
+  const [percent, setPercent] = useState(0);
+
+  useEffect(() => {
+    const startedAt = performance.now();
+    let frame;
+    function advance(now) {
+      const next = Math.min(100, Math.floor((now - startedAt) / downloadAnimationMs * 100));
+      setPercent(next);
+      if (next < 100) frame = requestAnimationFrame(advance);
+    }
+    frame = requestAnimationFrame(advance);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  return (
+    <div className="w-full rounded-3xl bg-white px-4 py-3 shadow-sm">
+      <div className="mb-2 flex items-center justify-between gap-2 text-xs font-bold">
+        <span className="flex items-center gap-2 text-[var(--secondary-color)]" role="status">
+          <Download size={16} className="motion-safe:animate-bounce" aria-hidden="true" />
+          Preparando descarga…
+        </span>
+        <span className="tabular-nums text-gray-500" aria-hidden="true">{percent}%</span>
+      </div>
+      <div className="h-2.5 overflow-hidden rounded-full bg-gray-200" aria-hidden="true">
+        <div className="h-full rounded-full bg-[var(--secondary-color)]" style={{ width: percent + "%" }} />
+      </div>
+    </div>
+  );
+}
+
 function Start() {
   const navigate = useNavigate();
   const currentUsername = localStorage.getItem("username") || "Jugador";
   const iframeContainerRef = useRef(null);
-  const downloadIntervalRef = useRef(null);
-  const downloadCompletionTimeoutRef = useRef(null);
   const [showAlert, setShowAlert] = useState(false);
   const [logoutMode, setLogoutMode] = useState("current");
 
@@ -159,54 +190,31 @@ const initialChatMessages = [
   { id: 7, channel: "In Game", username: "EndQueen", usernameClass: "text-purple-400", message: "GG al dragón" },
 ];
   const [isDownloading, setIsDownloading] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState(0);
-  const [downloadStatus, setDownloadStatus] = useState("preparing");
+  const [downloadError, setDownloadError] = useState("");
   const [isChatCollapsed, setIsChatCollapsed] = useState(false);
   const [chatMessages, setChatMessages] = useState(initialChatMessages);
   const [chatInput, setChatInput] = useState("");
   const chatListRef = useRef(null);
 
-  useEffect(() => {
-    return () => {
-      if (downloadIntervalRef.current) {
-        clearInterval(downloadIntervalRef.current);
-      }
-      if (downloadCompletionTimeoutRef.current) {
-        clearTimeout(downloadCompletionTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  const handlePlayClick = () => {
+  const handlePlayClick = async () => {
     if (isDownloading) return;
-
-    if (downloadIntervalRef.current) {
-      clearInterval(downloadIntervalRef.current);
-    }
-
+    const startedAt = performance.now();
     setIsDownloading(true);
-    setDownloadProgress(0);
-    setDownloadStatus("preparing");
-
-    downloadIntervalRef.current = setInterval(() => {
-      setDownloadProgress(prev => {
-        if (prev >= 100) {
-          if (downloadIntervalRef.current) {
-            clearInterval(downloadIntervalRef.current);
-            downloadIntervalRef.current = null;
-          }
-          setDownloadStatus("not-ready");
-          downloadCompletionTimeoutRef.current = setTimeout(() => {
-            setIsDownloading(false);
-            setDownloadProgress(0);
-            setDownloadStatus("preparing");
-            downloadCompletionTimeoutRef.current = null;
-          }, 3000);
-          return 100;
-        }
-        return prev + 5;
-      });
-    }, 80);
+    setDownloadError("");
+    try {
+      const { data } = await api.get("/launcher/releases/latest");
+      if (!data?.release?.url) {
+        setDownloadError("El instalador de TDT todavía no está disponible.");
+        return;
+      }
+      window.location.assign(data.release.url);
+    } catch {
+      setDownloadError("No se pudo iniciar la descarga. Intenta de nuevo.");
+    } finally {
+      const remaining = downloadAnimationMs + 150 - (performance.now() - startedAt);
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+      setIsDownloading(false);
+    }
   };
 
   const getBadgeColor = (type) => {
@@ -479,32 +487,13 @@ const initialChatMessages = [
 
               <div className="w-full relative z-10 hidden md:block">
                 {isDownloading ? (
-                  <div className="w-full bg-white p-4 rounded-3xl shadow-sm">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="text-xs font-bold text-[var(--secondary-color)] flex items-center gap-1">
-                        <Download size={14} className="animate-bounce" />
-                        {downloadStatus === "not-ready" ? "Huevos... aún no está listo xD" : "Preparando descarga..."}
-                      </span>
-                      <span className="text-xs font-bold text-gray-500">{downloadProgress}%</span>
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-2.5 overflow-hidden">
-                      <div
-                        className="bg-[var(--secondary-color)] h-2.5 rounded-full transition-all duration-200 ease-out"
-                        style={{ width: `${downloadProgress}%` }}
-                      ></div>
-                    </div>
-                  </div>
+                  <DownloadAnimation />
                 ) : (
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    fullWidth
-                    // className="py-5 text-xl tracking-wide shadow-lg shadow-[var(--secondary-color)]/30 hover:shadow-[var(--secondary-color)]/50"
-                    onClick={handlePlayClick}
-                  >
-                    <Play size={24} fill="currentColor" /> Descargar
+                  <Button variant="primary" size="lg" fullWidth onClick={handlePlayClick}>
+                    <Download size={22} aria-hidden="true" /> Descargar TDT
                   </Button>
                 )}
+                {downloadError && <p role="alert" className="mt-2 text-center text-sm text-[var(--ins-text-gray)]">{downloadError}</p>}
               </div>
 
               {socialLinks.discord && <Button

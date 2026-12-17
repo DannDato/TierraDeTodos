@@ -11,6 +11,8 @@ export default function CommunityEmblemEditor({ initialImage = "", onChange }) {
   const lastPointRef = useRef(null);
   const historyRef = useRef([]);
   const historyIndexRef = useRef(-1);
+  const exportVersion = useRef(0);
+  const cancelImageLoad = useRef(null);
 
   const [tool, setTool] = useState("brush");
   const [brushColor, setBrushColor] = useState("#d6b35f");
@@ -52,11 +54,19 @@ export default function CommunityEmblemEditor({ initialImage = "", onChange }) {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    const version = ++exportVersion.current;
+    const snapshot = historyRef.current[historyIndexRef.current];
+    if (!snapshot) return;
+    if (!snapshot.data.some((channel, index) => index % 4 === 3 && channel !== 0)) {
+      onChange?.(null, "");
+      return;
+    }
+
     try {
       const previewUrl = canvas.toDataURL("image/png");
 
       canvas.toBlob((blob) => {
-        if (!blob) return;
+        if (!blob || version !== exportVersion.current) return;
 
         const file = new File([blob], "community-emblem.png", { type: "image/png" });
         onChange?.(file, previewUrl);
@@ -115,7 +125,14 @@ export default function CommunityEmblemEditor({ initialImage = "", onChange }) {
       setImageError(true);
     };
 
+    const cancel = () => {
+      image.onload = null;
+      image.onerror = null;
+      cancelImageLoad.current = null;
+    };
+    cancelImageLoad.current = cancel;
     image.src = initialImage;
+    return cancel;
   }, [initialImage, clearCanvasOnly, saveSnapshot]);
 
   const getPoint = (event) => {
@@ -239,9 +256,11 @@ export default function CommunityEmblemEditor({ initialImage = "", onChange }) {
   };
 
   const handleClear = () => {
+    cancelImageLoad.current?.();
     clearCanvasOnly();
     saveSnapshot();
-    emitCanvas();
+    exportVersion.current++;
+    onChange?.(null, "");
   };
 
   return (
@@ -265,8 +284,8 @@ export default function CommunityEmblemEditor({ initialImage = "", onChange }) {
           <Redo2 size={16} />
         </button>
 
-        <button type="button" onClick={handleClear} className="p-2 rounded-xl bg-red-500/10 text-red-300 hover:bg-red-500/20 hover:text-red-200 ml-auto" title="Limpiar lienzo">
-          <Trash2 size={16} />
+        <button type="button" onClick={handleClear} className="p-2 rounded-xl bg-red-500/10 text-red-300 hover:bg-red-500/20 hover:text-red-200 ml-auto" title="Quitar emblema" aria-label="Quitar emblema">
+          <Trash2 size={16} /> <span className="sr-only">Quitar emblema</span>
         </button>
       </div>
 

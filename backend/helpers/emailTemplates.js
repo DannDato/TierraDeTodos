@@ -8,15 +8,6 @@ const __dirname = path.dirname(__filename);
 
 export const sendPasswordRecoveryEmail = async ({ user, token, req }) => {
   try {
-    if (process.env.NODE_ENV === 'development') {
-      console.log("======================================");
-      console.log(`Usuario: ${user.email}`);
-      console.log(`Solicitud de recuperación de contraseña`);
-      console.log(`Token: ${token}`);
-      console.log("Este enlace expira en 30 minutos");
-      console.log("======================================");
-    }
-
     if(process.env.SEND_MAIL === 'true'){
       const templatePath = path.join(__dirname, '../emails/password-recovery.html');
       let htmlContent = fs.existsSync(templatePath)

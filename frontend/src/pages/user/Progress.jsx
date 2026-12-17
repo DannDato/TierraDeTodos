@@ -366,7 +366,7 @@ function EmblemsColumn({
 
 	return (
 		<div
-			className={`rounded-3xl border min-h-[260px] p-5 transition-colors ${isDraggedFromHere ? "box-main" : "box-main"}`}
+			className={`rounded-3xl min-h-[260px] p-5 transition-colors ${isDraggedFromHere ? "box-main" : "box-main"}`}
 			onDragOver={(event) => event.preventDefault()}
 			onDrop={() => onDropColumn(columnId)}
 		>

@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { models, db } from '../../models/index.js';
 import generateDeviceHash from '../../utils/generateDeviceHash.js';
 import { createAccessCode } from '../../helpers/createCodes.js';
-import { CreateSession } from '../../helpers/CreateSession.js';
+import { CreateSession, issueSessionToken } from '../../helpers/CreateSession.js';
 import { applyRolePresetPermissions } from '../../helpers/applyRolePresetPermissions.js';
 import { getActualEdition } from '../../utils/getEdition.js';
 import { incrementStat, setStat } from '../../helpers/achievementEngine.js';
@@ -29,9 +29,9 @@ class GoogleAuthController {
     return edition;
   };
 
-  createTdtSession = async ({ user, req }) => {
-    const token = jwt.sign({ userId: user.id, username: user.username, role: user.role }, process.env.JWT_SECRET, { expiresIn: '1d' });
-    await CreateSession({ token, userId: user.id, req });
+  createTdtSession = async ({ user, req, sourceSessionId }) => {
+    const token = issueSessionToken(user.id);
+    await CreateSession({ token, userId: user.id, expectedPassword: user.password, sourceSessionId, req });
     return token;
   };
 

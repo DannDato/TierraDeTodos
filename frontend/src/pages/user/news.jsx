@@ -12,13 +12,46 @@ import tdtNewsImage from "../../img/tdtnews.png";
 import bgPaperImage from "../../img/bg-paper.png";
 import NewsEditorModal from "../../components/user/NewsEditorModal";
 
+const imageTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+
+function articlePayload(fields, file) {
+  if (!file) return fields;
+  const payload = new FormData();
+  for (const [key, value] of Object.entries(fields)) payload.append(key, value);
+  payload.append("newsImage", file);
+  return payload;
+}
+
 const createInitialNewsForm = () => ({
   title: "",
   type: "NOTICIA",
   fecha: new Date().toISOString().slice(0, 10),
-  // description: "",
+  description: "",
   note: "",
 });
+
+function normalizeNews(item, index = 0) {
+  const rawDate = item.fecha || item.date || item.createdAt;
+  const safeDate = rawDate ? new Date(rawDate) : null;
+  const humanDate = safeDate && !Number.isNaN(safeDate.getTime())
+    ? safeDate.toLocaleDateString("es-MX", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })
+    : "Sin fecha";
+
+  return {
+    id: item.id || `news-${index}`,
+    type: String(item.type || "NOTICIA").toUpperCase(),
+    title: item.title || "Sin título",
+    fecha: item.fecha || (safeDate ? safeDate.toISOString().slice(0, 10) : ""),
+    dateLabel: humanDate,
+    description: item.description || item.excerpt || item.summary || "",
+    image: item.image || item.cover || tdtNewsImage,
+    note: item.note || "",
+    Reporter: item.Reporter || item.reporter || "Sistema",
+    isAuthor: item.isAuthor,
+    featured: Boolean(item.featured),
+    likesCount: Math.max(0, Number(item.likesCount || item.likes || 0)),
+  };
+}
 
 function News() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -32,6 +65,8 @@ function News() {
   const [permissions, setPermissions] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [newsLoadError, setNewsLoadError] = useState(false);
+  const [newsAttempt, setNewsAttempt] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [selectedNews, setSelectedNews] = useState(null);
   const [isEditingSelected, setIsEditingSelected] = useState(false);
@@ -46,6 +81,9 @@ function News() {
   const [comments, setComments] = useState([]);
   const [commentText, setCommentText] = useState("");
   const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsError, setCommentsError] = useState(false);
+  const [commentsAttempt, setCommentsAttempt] = useState(0);
+  const commentThread = useRef(null);
   const [commentsSubmitting, setCommentsSubmitting] = useState(false);
   const [commentLikesMap, setCommentLikesMap] = useState({});
   const pendingNewsLikes = useRef(new Set());
@@ -80,15 +118,18 @@ function News() {
 
 
   useEffect(() => {
+    const controller = new AbortController();
     const loadData = async () => {
       try {
         setLoading(true);
+        setNewsLoadError(false);
 
         const [newsResult, menuResult] = await Promise.allSettled([
-          api.get("/user/news"),
-          api.get("/system/menu"),
+          api.get("/user/news", { signal: controller.signal }),
+          api.get("/system/menu", { signal: controller.signal }),
         ]);
 
+        if (controller.signal.aborted) return;
         if (newsResult.status === "fulfilled") {
           const payload = newsResult.value?.data;
           const candidates = Array.isArray(payload) ? payload : payload?.news;
@@ -105,6 +146,7 @@ function News() {
             }));
           }
         } else {
+          setNewsLoadError(true);
           setNews([]);
           setNewsTypes([]);
         }
@@ -115,45 +157,26 @@ function News() {
           setPermissions([]);
         }
       } catch (error) {
+        if (controller.signal.aborted) return;
         console.error("News load error:", error);
+        setNewsLoadError(true);
         setNews([]);
         setNewsTypes([]);
         setPermissions([]);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
     loadData();
-  }, []);
+    return () => controller.abort();
+  }, [newsAttempt]);
 
   const hasCreatePermission = permissions.includes("news.create");
   const hasEditPermission = permissions.includes("news.edit");
   const hasDeletePermission = permissions.includes("news.delete");
 
-  const normalizedNews = useMemo(() => {
-    return (news || []).map((item, index) => {
-      const rawDate = item.fecha || item.date || item.createdAt;
-      const safeDate = rawDate ? new Date(rawDate) : null;
-      const humanDate = safeDate && !Number.isNaN(safeDate.getTime())
-        ? safeDate.toLocaleDateString("es-MX", { year: "numeric", month: "long", day: "numeric" })
-        : "Sin fecha";
-
-      return {
-        id: item.id || `news-${index}`,
-        type: String(item.type || "NOTICIA").toUpperCase(),
-        title: item.title || "Sin título",
-        fecha: item.fecha || (safeDate ? safeDate.toISOString().slice(0, 10) : ""),
-        dateLabel: humanDate,
-        description: item.description || item.excerpt || item.summary || "",
-        image: item.image || item.cover || tdtNewsImage,
-        note: item.note || "",
-        Reporter: item.Reporter || item.reporter || "Sistema",
-        featured: Boolean(item.featured),
-        likesCount: Math.max(0, Number(item.likesCount || item.likes || 0)),
-      };
-    });
-  }, [news]);
+  const normalizedNews = useMemo(() => news.map(normalizeNews), [news]);
 
   const filteredNews = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -185,7 +208,7 @@ function News() {
   const typeColorMap = useMemo(() => {
     const map = {};
     for (const type of newsTypes) {
-      const key = String(type?.name || "").toUpperCase();
+      const key = String(type?.key || type?.name || "").toUpperCase();
       if (!key) continue;
       map[key] = type?.color || "#f59e0b";
     }
@@ -194,7 +217,7 @@ function News() {
 
   const typeOptions = useMemo(() => {
     return newsTypes.map((type) => ({
-      value: String(type?.name || "").toUpperCase(),
+      value: String(type?.key || type?.name || "").toUpperCase(),
       label: String(type?.name || "").toUpperCase(),
     }));
   }, [newsTypes]);
@@ -271,6 +294,11 @@ function News() {
   };
 
   const openNewsModal = useCallback((article) => {
+    commentThread.current = {};
+    setComments([]);
+    setCommentsError(false);
+    setCommentsLoading(true);
+    setCommentsSubmitting(false);
     setSelectedNews(article);
     setIsEditingSelected(false);
     setEditFormData({
@@ -286,12 +314,12 @@ function News() {
   }, []);
 
   const closeNewsModal = useCallback(() => {
+    commentThread.current = null;
     setSelectedNews(null);
     setIsEditingSelected(false);
     setComments([]);
     setCommentText("");
     setCommentLikesMap({});
-    pendingCommentLikes.current.clear();
   }, []);
 
   const closeExpandedImage = useCallback(() => {
@@ -300,64 +328,80 @@ function News() {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || submitting) return;
       if (expandedImage) { closeExpandedImage(); return; }
       if (isCreateModalOpen) { setIsCreateModalOpen(false); return; }
       if (selectedNews) closeNewsModal();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [expandedImage, isCreateModalOpen, selectedNews, closeExpandedImage, closeNewsModal]);
+  }, [expandedImage, isCreateModalOpen, selectedNews, closeExpandedImage, closeNewsModal, submitting]);
 
   useEffect(() => {
-    const loadComments = async () => {
-      if (!selectedNews?.id) {
-        setComments([]);
-        return;
-      }
+    if (!selectedNews?.id) return;
+    const controller = new AbortController();
+    const thread = commentThread.current;
+    const current = () => !controller.signal.aborted && commentThread.current === thread;
+    setCommentsLoading(true);
+    setCommentsError(false);
 
-      try {
-        setCommentsLoading(true);
-        const { data } = await api.get(`/user/news/${selectedNews.id}/comments`);
-        const payload = Array.isArray(data) ? data : data?.comments;
-        const list = Array.isArray(payload) ? payload : [];
+    api.get(`/user/news/${selectedNews.id}/comments`, { signal: controller.signal })
+      .then(({ data }) => {
+        if (!current()) return;
+        const list = Array.isArray(data?.comments) ? data.comments : [];
         setComments(list);
-        const likesInit = {};
-        for (const c of list) {
-          likesInit[c.id] = {
-            likesCount: Number(c.likesCount || 0),
-            likedByCurrentUser: Boolean(c.likedByCurrentUser),
-          };
-        }
-        setCommentLikesMap(likesInit);
-      } catch {
-        setComments([]);
-        setCommentLikesMap({});
-      } finally {
-        setCommentsLoading(false);
-      }
-    };
+        setCommentLikesMap(Object.fromEntries(list.map(comment => [comment.id, {
+          likesCount: Number(comment.likesCount || 0),
+          likedByCurrentUser: Boolean(comment.likedByCurrentUser),
+        }])));
+      })
+      .catch(() => { if (current()) setCommentsError(true); })
+      .finally(() => { if (current()) setCommentsLoading(false); });
 
-    loadComments();
-  }, [selectedNews?.id]);
+    return () => controller.abort();
+  }, [selectedNews?.id, commentsAttempt]);
 
   useEffect(() => {
-    const openId = String(searchParams.get("open") || "").trim();
-    if (!openId || normalizedNews.length === 0 || selectedNews) {
+    const id = searchParams.get("open");
+    if (!id || loading || newsLoadError || selectedNews) return;
+
+    const controller = new AbortController();
+    function clearLink() {
+      const next = new URLSearchParams(searchParams);
+      next.delete("open");
+      setSearchParams(next, { replace: true });
+    }
+
+    const target = normalizedNews.find(item => String(item.id) === id);
+    if (target) {
+      openNewsModal(target);
+      clearLink();
+      return;
+    }
+    if (!/^[1-9][0-9]{0,9}$/.test(id)) {
+      clearLink();
       return;
     }
 
-    const target = normalizedNews.find((item) => String(item.id) === openId);
-    if (!target) {
-      return;
-    }
-
-    openNewsModal(target);
-
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete("open");
-    setSearchParams(nextParams, { replace: true });
-  }, [searchParams, setSearchParams, normalizedNews, selectedNews, openNewsModal]);
+    api.get(`/user/news/${id}`, { signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        const article = normalizeNews(data.news);
+        setNews(previous => previous.some(item => item.id === article.id) ? previous : [...previous, data.news]);
+        openNewsModal(article);
+        clearLink();
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        openAlert({
+          type: "warning",
+          title: "No se pudo abrir la noticia",
+          message: error.response?.data?.message || "Intenta de nuevo en un momento.",
+        });
+        clearLink();
+      });
+    return () => controller.abort();
+  }, [searchParams, setSearchParams, loading, newsLoadError, normalizedNews, selectedNews, openNewsModal, openAlert]);
 
   const openCreateModal = () => {
     setFormData({
@@ -374,36 +418,24 @@ function News() {
     setIsCreateModalOpen(false);
   };
 
-  useEffect(() => {
-    return () => {
-      if (selectedImagePreview?.startsWith("blob:")) {
-        URL.revokeObjectURL(selectedImagePreview);
-      }
-      if (editImagePreview?.startsWith("blob:")) {
-        URL.revokeObjectURL(editImagePreview);
-      }
-    };
-  }, [selectedImagePreview, editImagePreview]);
+  useEffect(() => () => {
+    if (selectedImagePreview) URL.revokeObjectURL(selectedImagePreview);
+  }, [selectedImagePreview]);
+
+  useEffect(() => () => {
+    if (editImagePreview) URL.revokeObjectURL(editImagePreview);
+  }, [editImagePreview]);
 
   const handleImageChange = (event, mode = "create") => {
     const file = event.target.files?.[0] || null;
 
-    if (!file) {
-      if (mode === "create") {
-        setSelectedImageFile(null);
-        setSelectedImagePreview("");
-      } else {
-        setEditImageFile(null);
-        setEditImagePreview("");
-      }
-      return;
-    }
+    if (!file) return;
 
-    if (!file.type?.startsWith("image/")) {
+    if (!imageTypes.includes(file.type)) {
       openAlert({
         type: "warning",
         title: "Archivo no valido",
-        message: "Solo se permiten imágenes.",
+        message: "Usa una imagen JPEG, PNG, WebP o GIF.",
       });
       event.target.value = "";
       return;
@@ -431,7 +463,7 @@ function News() {
 
   const canEditSelected = useMemo(() => {
     if (!selectedNews) return false;
-    return hasEditPermission && String(selectedNews.Reporter || "") === String(currentUser.username || "");
+    return hasEditPermission && (selectedNews.isAuthor ?? (selectedNews.Reporter === currentUser.username));
   }, [selectedNews, hasEditPermission, currentUser.username]);
 
   const sortedComments = useMemo(() => {
@@ -465,6 +497,7 @@ function News() {
 
   const handleCreateNews = async (event) => {
     event.preventDefault();
+    if (submitting) return;
 
     const payload = {
       title: String(formData.title || "").trim(),
@@ -472,7 +505,6 @@ function News() {
       fecha: String(formData.fecha || "").trim(),
       description: String(formData.description || "").trim(),
       note: String(formData.note || "").trim(),
-      Reporter: currentUser.username,
     };
 
     if (!payload.title || !payload.fecha || !payload.description) {
@@ -486,30 +518,12 @@ function News() {
 
     try {
       setSubmitting(true);
-      const { data } = await api.post("/user/news", payload);
-      const createdNews = data?.news;
-
-      if (createdNews && selectedImageFile) {
-        const imageFormData = new FormData();
-        imageFormData.append("newsImage", selectedImageFile);
-        try {
-          const imageResult = await api.post(`/user/news/${createdNews.id}/image`, imageFormData, {
-            headers: { "Content-Type": undefined },
-          });
-          const updatedNews = imageResult?.data?.news || createdNews;
-          setNews((prev) => [updatedNews, ...(Array.isArray(prev) ? prev : [])]);
-        } catch (imageError) {
-          setNews((prev) => [createdNews, ...(Array.isArray(prev) ? prev : [])]);
-          openAlert({
-            type: "warning",
-            title: "Noticia creada sin imagen",
-            message: imageError.response?.data?.message || "La noticia se creó, pero no se pudo subir la imagen.",
-          });
-        }
-      } else if (createdNews) {
-        setNews((prev) => [createdNews, ...(Array.isArray(prev) ? prev : [])]);
-      }
-
+      const { data } = await api.post("/user/news", articlePayload(payload, selectedImageFile), {
+        headers: selectedImageFile ? { "Content-Type": undefined } : {},
+      });
+      setNews(previous => [data.news, ...previous]);
+      setSelectedImageFile(null);
+      setSelectedImagePreview("");
       setIsCreateModalOpen(false);
     } catch (error) {
       openAlert({
@@ -523,7 +537,7 @@ function News() {
   };
 
   const handleSaveEditedNews = async () => {
-    if (!selectedNews || !canEditSelected) return;
+    if (!selectedNews || !canEditSelected || submitting) return;
 
     const payload = {
       title: String(editFormData.title || "").trim(),
@@ -544,28 +558,14 @@ function News() {
 
     try {
       setSubmitting(true);
-      const { data } = await api.put(`/user/news/${selectedNews.id}`, payload);
-      let updatedNews = data?.news;
-
-      if (updatedNews && editImageFile) {
-        const imageFormData = new FormData();
-        imageFormData.append("newsImage", editImageFile);
-        const imageResult = await api.post(`/user/news/${selectedNews.id}/image`, imageFormData, {
-          headers: { "Content-Type": undefined },
-        });
-        updatedNews = imageResult?.data?.news || updatedNews;
-      }
-
-      if (updatedNews) {
-        setNews((prev) => prev.map((item) => (item.id === updatedNews.id ? updatedNews : item)));
-        const refreshed = {
-          ...selectedNews,
-          ...updatedNews,
-          Reporter: updatedNews.Reporter || updatedNews.reporter || selectedNews.Reporter,
-        };
-        setSelectedNews(refreshed);
-      }
-
+      const { data } = await api.put(`/user/news/${selectedNews.id}`, articlePayload(payload, editImageFile), {
+        headers: editImageFile ? { "Content-Type": undefined } : {},
+      });
+      const updated = data.news;
+      setNews(previous => previous.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+      setSelectedNews(current => current?.id === updated.id
+        ? { ...current, ...updated, image: updated.image || tdtNewsImage }
+        : current);
       setIsEditingSelected(false);
       setEditImageFile(null);
       setEditImagePreview("");
@@ -581,7 +581,8 @@ function News() {
   };
 
   const handleSendComment = async () => {
-    if (!selectedNews?.id) return;
+    if (!selectedNews?.id || commentsLoading || commentsSubmitting) return;
+    const thread = commentThread.current;
 
     const payload = {
       comment: String(commentText || "").trim(),
@@ -599,6 +600,7 @@ function News() {
     try {
       setCommentsSubmitting(true);
       const { data } = await api.post(`/user/news/${selectedNews.id}/comments`, payload);
+      if (commentThread.current !== thread) return;
       const createdComment = data?.comment;
       if (createdComment) {
         setComments((prev) => [...prev, createdComment]);
@@ -609,18 +611,19 @@ function News() {
       }
       setCommentText("");
     } catch (error) {
+      if (commentThread.current !== thread) return;
       openAlert({
         type: "error",
         title: "No se pudo comentar",
         message: error.response?.data?.message || "No se pudo publicar el comentario.",
       });
     } finally {
-      setCommentsSubmitting(false);
+      if (commentThread.current === thread) setCommentsSubmitting(false);
     }
   };
 
   const handleCommentKeyDown = (event) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (!commentsSubmitting) {
         handleSendComment();
@@ -652,6 +655,7 @@ function News() {
   const handleToggleCommentLike = async (commentId) => {
     if (!selectedNews?.id || !commentId) return;
     if (pendingCommentLikes.current.has(commentId)) return;
+    const thread = commentThread.current;
 
     const current = commentLikesMap[commentId] || { likesCount: 0, likedByCurrentUser: false };
     const willLike = !current.likedByCurrentUser;
@@ -671,6 +675,7 @@ function News() {
         `/user/news/${selectedNews.id}/comments/${commentId}/likes`,
         {}
       );
+      if (commentThread.current !== thread) return;
       setCommentLikesMap((prev) => ({
         ...prev,
         [commentId]: {
@@ -679,7 +684,7 @@ function News() {
         },
       }));
     } catch {
-      // Rollback
+      if (commentThread.current !== thread) return;
       setCommentLikesMap((prev) => ({
         ...prev,
         [commentId]: current,
@@ -764,7 +769,9 @@ function News() {
           </div>
         </div>
 
-        {sortedNews.length === 0 ? (
+        {newsLoadError ? (
+          <p role="alert" className="box-main p-6 text-sm">No se pudieron cargar las noticias. <button type="button" className="underline" onClick={() => setNewsAttempt(attempt => attempt + 1)}>Reintentar</button></p>
+        ) : !loading && sortedNews.length === 0 ? (
           <div className="box-main p-6 text-center text-[var(--ins-text-gray)] mb-6">
             <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-[var(--ins-text-white)]">
               <Newspaper size={24} style={{ color: "var(--secondary-color)" }}/>
@@ -785,7 +792,7 @@ function News() {
                   role="button"
                   tabIndex={0}
                   onClick={() => openNewsModal(featuredNews)}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openNewsModal(featuredNews); } }}
+                  onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openNewsModal(featuredNews); } }}
                 >
                   <img
                     src={featuredNews.image}
@@ -830,7 +837,7 @@ function News() {
                     role="button"
                     tabIndex={0}
                     onClick={() => openNewsModal(article)}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openNewsModal(article); } }}
+                    onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openNewsModal(article); } }}
                   >
                     <div className="h-40 overflow-hidden relative">
                       <img
@@ -881,7 +888,7 @@ function News() {
       {selectedNews && createPortal((
         <div className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-5">
 
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={closeNewsModal} />
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={submitting ? undefined : closeNewsModal} />
           <div className="relative z-10 grid h-[min(720px,calc(100dvh-3rem))] max-h-[720px] w-full max-w-[1600px] overflow-y-auto rounded-3xl modal-main md:w-[88vw] md:overflow-hidden">
             {isEditingSelected ? (
               <>
@@ -896,119 +903,11 @@ function News() {
                   onClose={cancelEditSelected}
                   onSave={handleSaveEditedNews}
                   submitting={submitting}
-                  typeOptions={typeOptions}
+                  typeOptions={typeOptions.some(option => option.value === editFormData.type) ? typeOptions : [
+                    { value: editFormData.type, label: editFormData.type }, ...typeOptions,
+                  ]}
                 />
-                {false && (
-              <div className="h-full flex flex-col md:grid md:grid-cols-12 md:min-h-0 md:overflow-hidden">
-                <div
-                  className="relative h-56 md:h-full md:col-span-4 w-full cursor-pointer overflow-hidden"
-                  onClick={() => {
-                    editImageInputRef.current?.click();
-                  }}
-                >
-                  <img src={editImagePreview || selectedNews.image} alt={selectedNews.title} className="w-full h-full object-cover" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
-                  <div className="absolute inset-0 flex items-center justify-center text-white/90 text-sm font-bold tracking-wider uppercase bg-black/25">
-                    Click para cambiar imagen
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeNewsModal();
-                    }}
-                    className="absolute top-4 right-4 p-2 rounded-full bg-black/45 text-white hover:bg-black/65 transition-colors"
-                  >
-                    <X size={18} />
-                  </button>
-                  <input
-                    ref={editImageInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(event) => handleImageChange(event, "edit")}
-                  />
-                  <div
-                    className="absolute bottom-0 left-0 p-6 w-full"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <span className="inline-block px-3 py-1 text-[10px] font-black uppercase tracking-wider text-white rounded-md mb-3" style={{ backgroundColor: getBadgeColor(editFormData.type) }}>
-                      {editFormData.type}
-                    </span>
-                    <input
-                      type="text"
-                      value={editFormData.title}
-                      onChange={(e) => setEditFormData((prev) => ({ ...prev, title: e.target.value }))}
-                      className="w-full bg-transparent border-b border-white/50 text-2xl md:text-3xl font-extrabold text-white leading-tight outline-none focus:border-white"
-                    />
-                    <div className="mt-3 flex items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        className="inline-flex items-center justify-center p-2 rounded-xl bg-[var(--secondary-color)] hover:bg-[var(--hover-secondary)] text-white"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSaveEditedNews();
-                        }}
-                        disabled={submitting}
-                        aria-label="Guardar cambios"
-                      >
-                        <Save size={16} />
-                      </Button>
-                    </div>
-                  </div>
-                </div>
 
-                <div className="p-6 space-y-4 md:col-span-8 md:h-full md:min-h-0 md:overflow-y-auto md:tdt-scrollbar md:flex md:flex-col">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <span className="block text-xs text-[var(--ins-text-gray)] uppercase tracking-wider font-semibold mb-2">Tipo</span>
-                      <Select
-                        value={editFormData.type}
-                        onChange={(value) => setEditFormData((prev) => ({ ...prev, type: value }))}
-                        options={typeOptions}
-                        className="w-full"
-                      />
-                    </div>
-                    <div>
-                      <span className="block text-xs text-[var(--ins-text-gray)] uppercase tracking-wider font-semibold mb-2">Fecha</span>
-                      <input
-                        type="date"
-                        value={editFormData.fecha}
-                        onChange={(e) => setEditFormData((prev) => ({ ...prev, fecha: e.target.value }))}
-                        className="w-full px-4 py-3 rounded-xl bg-black/20 border border-white/10 text-[var(--ins-text-white)] outline-none focus:border-[var(--secondary-color)]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="md:flex-1 md:min-h-0 md:flex md:flex-col">
-                    <span className="block text-xs text-[var(--ins-text-gray)] uppercase tracking-wider font-semibold mb-2">Descripción</span>
-                    <textarea
-                      rows={6}
-                      value={editFormData.description}
-                      onChange={(e) => setEditFormData((prev) => ({ ...prev, description: e.target.value }))}
-                      className="w-full md:flex-1 md:min-h-0 bg-transparent border-b border-white/30 text-lg text-[var(--ins-text-white)] leading-relaxed whitespace-pre-wrap outline-none focus:border-[var(--secondary-color)] resize-none"
-                      style={{ fontFamily: '"Times New Roman", Times, serif' }}
-                    />
-                  </div>
-
-                  <div>
-                    <span className="block text-[11px] text-[var(--ins-text-gray)] uppercase tracking-wider font-semibold mb-1">Nota</span>
-                    <textarea
-                      rows={2}
-                      value={editFormData.note}
-                      onChange={(e) => setEditFormData((prev) => ({ ...prev, note: e.target.value }))}
-                      className="w-full bg-transparent border-b border-white/25 text-base text-[var(--ins-text-gray)] leading-relaxed whitespace-pre-wrap outline-none focus:border-[var(--secondary-color)] resize-none"
-                      style={{ fontFamily: '"Times New Roman", Times, serif' }}
-                    />
-                  </div>
-
-                  <div className="pt-4 border-t border-white/10 flex items-center justify-end">
-                    <Button type="button" variant="ghost" className="text-white" onClick={cancelEditSelected} disabled={submitting}>Cancelar</Button>
-                  </div>
-                </div>
-              </div>
-                )}
               </>
             ) : (
               <div className="flex flex-col md:grid md:grid-cols-12 md:h-full md:min-h-0 md:overflow-hidden">
@@ -1124,7 +1023,7 @@ function News() {
                         variant="ghost"
                         className="absolute bottom-2 right-2 p-2 text-[var(--secondary-color)] hover:text-[var(--hover-secondary)] bg-black/30 hover:bg-black/45 rounded-lg"
                         onClick={handleSendComment}
-                        disabled={commentsSubmitting || !String(commentText || "").trim()}
+                        disabled={commentsLoading || commentsSubmitting || !String(commentText || "").trim()}
                         aria-label="Enviar comentario"
                       >
                         <Send size={16} />
@@ -1135,6 +1034,8 @@ function News() {
                   <div className="space-y-3 md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 md:tdt-scrollbar">
                     {commentsLoading ? (
                       <p className="text-sm text-[var(--ins-text-gray)]">Cargando comentarios...</p>
+                    ) : commentsError ? (
+                      <p role="alert" className="text-sm">No se pudieron cargar los comentarios. <button type="button" className="underline" onClick={() => setCommentsAttempt(attempt => attempt + 1)}>Reintentar</button></p>
                     ) : sortedComments.length === 0 ? (
                       <p className="text-sm text-[var(--ins-text-gray)]">Aun no hay comentarios. Se la primera persona en comentar.</p>
                     ) : (
@@ -1255,116 +1156,7 @@ function News() {
             submitting={submitting}
             typeOptions={typeOptions}
           />
-          {false && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-5">
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={closeCreateModal} />
-          <form
-            onSubmit={handleCreateNews}
-            className="relative z-10 grid h-[min(720px,calc(100dvh-3rem))] max-h-[720px] w-full max-w-[1200px] grid-cols-1 overflow-hidden rounded-3xl modal-main md:h-[min(720px,calc(100dvh-3rem))] md:grid-cols-12 md:grid-rows-[minmax(0,1fr)_auto]"
-          >
-            <div
-              className="relative h-52 w-full cursor-pointer overflow-hidden md:col-span-4 md:row-span-2 md:h-full"
-              onClick={() => createImageInputRef.current?.click()}
-            >
-              <img
-                src={selectedImagePreview || tdtNewsImage}
-                alt="Preview noticia"
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />
-              <div className="absolute inset-0 flex items-center justify-center text-white/90 text-sm font-bold tracking-wider uppercase bg-black/25">
-                Click para subir imagen
-              </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closeCreateModal();
-                }}
-                className="absolute top-4 right-4 p-2 rounded-full bg-black/45 text-white hover:bg-black/65 transition-colors"
-              >
-                <X size={18} />
-              </button>
-              <input
-                ref={createImageInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(event) => handleImageChange(event, "create")}
-              />
-            </div>
 
-            <div className="flex min-h-0 flex-col overflow-y-auto p-5 tdt-scrollbar md:col-span-8 md:row-span-1 md:p-7">
-              <div className="mb-5">
-                <label htmlFor="create-news-title" className="mb-2 block text-xs font-semibold uppercase tracking-wider text-[var(--ins-text-gray)]">Título</label>
-                <input
-                  id="create-news-title"
-                  type="text"
-                  value={formData.title}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, title: e.target.value }))}
-                  placeholder="Título de la noticia"
-                  className="w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-lg font-bold text-[var(--ins-text-white)] outline-none transition-colors placeholder:text-white/35 focus:border-[var(--secondary-color)]"
-                />
-              </div>
-
-              <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div>
-                  <span className="block text-xs text-[var(--ins-text-gray)] uppercase tracking-wider font-semibold mb-2">Tipo</span>
-                  <Select
-                    value={formData.type}
-                    onChange={(value) => setFormData((prev) => ({ ...prev, type: value }))}
-                    options={typeOptions}
-                    className="w-full"
-                    placeholder={typeOptions.length > 0 ? "Seleccionar" : "Sin tipos disponibles"}
-                  />
-                </div>
-                <div>
-                  <span className="block text-xs text-[var(--ins-text-gray)] uppercase tracking-wider font-semibold mb-2">Fecha</span>
-                  <input
-                    type="date"
-                    value={formData.fecha}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, fecha: e.target.value }))}
-                    className="w-full px-4 py-3 rounded-xl bg-black/20 border border-white/10 text-[var(--ins-text-white)] outline-none focus:border-[var(--secondary-color)]"
-                  />
-                </div>
-              </div>
-
-              <div className="flex min-h-[190px] flex-1 flex-col">
-                <span className="block text-xs text-[var(--ins-text-gray)] uppercase tracking-wider font-semibold mb-2">Descripción</span>
-                <textarea
-                  rows={8}
-                  value={formData.description}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
-                  placeholder="Contenido principal de la noticia"
-                  className="min-h-0 w-full flex-1 resize-none rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-lg leading-relaxed text-[var(--ins-text-white)] outline-none transition-colors placeholder:text-white/45 focus:border-[var(--secondary-color)]"
-                  style={{ fontFamily: '"Times New Roman", Times, serif' }}
-                />
-              </div>
-
-              <div className="mt-5">
-                <span className="block text-[11px] text-[var(--ins-text-gray)] uppercase tracking-wider font-semibold mb-1">Nota</span>
-                <textarea
-                  rows={2}
-                  value={formData.note}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, note: e.target.value }))}
-                  placeholder="Dato extra opcional"
-                  className="w-full bg-transparent border-b border-white/25 text-base text-[var(--ins-text-gray)] leading-relaxed whitespace-pre-wrap outline-none focus:border-[var(--secondary-color)] resize-none placeholder:text-white/35"
-                  style={{ fontFamily: '"Times New Roman", Times, serif' }}
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 border-t border-white/10 px-5 py-4 md:col-span-8 md:row-span-1 md:px-7">
-              <Button type="button" variant="ghost" className="text-white" onClick={closeCreateModal}>
-                Cancelar
-              </Button>
-              <Button type="submit" variant="primary" className="bg-[var(--secondary-color)] hover:bg-[var(--hover-secondary)] text-white" disabled={submitting || typeOptions.length === 0}>
-                Publicar
-              </Button>
-            </div>
-          </form>
-        </div>
-          )}
         </>
       )}
     </div>
