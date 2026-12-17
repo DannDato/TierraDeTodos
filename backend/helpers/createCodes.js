@@ -90,7 +90,8 @@ export const createAccessCode = async (user, deviceHash, req, res, transaction =
                 user: user.id,
                 device_hash: deviceHash,
                 // expires_at: { [Op.gt]: new Date() }
-            }
+            },
+            transaction
         });
         if (checkExistingCodes) {await checkExistingCodes.destroy({ transaction });}
 
@@ -101,7 +102,7 @@ export const createAccessCode = async (user, deviceHash, req, res, transaction =
             code: codeCrypted,
             ip_address: req.ip,
             expires_at: expiration
-        });
+        }, { transaction });
         const emailSent = await sendAccessCodeEmail({ user, code, req, apartado: 'VerifyAccess' });
         if (!emailSent) {return false;}
 
@@ -114,6 +115,7 @@ export const createAccessCode = async (user, deviceHash, req, res, transaction =
 
         return true;
     } catch (error) {
+        if (transaction) throw error;
         await req.logAction({
             accion: error.message,
             apartado: "Register",
