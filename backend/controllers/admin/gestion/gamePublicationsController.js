@@ -164,9 +164,7 @@ export async function publishGameManifest(req, res) {
         loader: first.loader,
         loader_version: first.loader_version,
       };
-      if (visuals.some(visual => visual.game_version !== commonForge.game_version)) {
-        throw new InvalidPublication('Los perfiles deben usar la misma versión de Minecraft que el instalador de Forge.');
-      }
+      // El Forge común de la publicación es independiente de los metadatos históricos de los ZIP visuales.
       const target = { minecraft: commonForge.game_version, forge: commonForge.loader_version };
       const validated = mods.map(mod => {
         const label = mod.file_name;
