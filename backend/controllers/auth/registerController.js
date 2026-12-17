@@ -102,7 +102,7 @@ class RegisterController {
             authorized: "PENDING"
         }, { transaction });
 
-        const SendAccess = await createAccessCode(newUser, deviceHash, req, res);
+        const SendAccess = await createAccessCode(newUser, deviceHash, req, res, transaction);
         if (!SendAccess) {throw new Error("No se pudo crear el código de acceso");}
 
         await this.ensureUserInActiveEdition({

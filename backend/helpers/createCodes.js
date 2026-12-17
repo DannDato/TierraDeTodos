@@ -79,7 +79,7 @@ export async function generateAccessCode() {
     return { code, hash: await bcrypt.hash(code, 10) };
 }
 
-export const createAccessCode = async (user, deviceHash, req, res) => {
+export const createAccessCode = async (user, deviceHash, req, res, transaction = null) => {
     try {
         const { code, hash: codeCrypted } = await generateAccessCode();
         const expiration = new Date();
@@ -92,7 +92,7 @@ export const createAccessCode = async (user, deviceHash, req, res) => {
                 // expires_at: { [Op.gt]: new Date() }
             }
         });
-        if (checkExistingCodes) {await checkExistingCodes.destroy();}
+        if (checkExistingCodes) {await checkExistingCodes.destroy({ transaction });}
 
         await models.AccessCodes.create({
             codigo: 0, // Columna heredada obligatoria. El código real solo se guarda como hash.
