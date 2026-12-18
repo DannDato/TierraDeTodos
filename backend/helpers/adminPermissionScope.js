@@ -27,6 +27,9 @@ export async function getAdminPermissionScope(actor, transaction) {
   const covers = (keys) => isSuperAdmin(actor) || keys.every(key => permissions.has(key));
 
   return {
+    async canManageRole(role) {
+      return canManageRole(actor, role) && covers(await getActiveRolePermissionKeys(role, transaction));
+    },
     async canManageUser(target) {
       return Number(target.id) !== Number(actor.id) && canManageRole(actor, target.role) &&
         covers(await getActiveUserPermissionKeys(target.id, transaction));

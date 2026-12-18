@@ -20,6 +20,7 @@ import TwitchCallback from "./pages/auth/TwitchCallback"
 import DiscordCallback from "./pages/auth/DiscordCallback"
 // Layouts
 import DashboardLayout from "./layouts/DashboardLayout";
+import AdminRoute from "./components/shared/AdminRoute";
 // Páginas de usuario
 import Start from "./pages/user/start";
 import Tickets from "./pages/user/Tickets";
@@ -123,12 +124,12 @@ const App = function App() {
           <Route path="/tickets" element={<Tickets />} />
           <Route path="/players" element={<Players />} />
           <Route path="/news" element={<News />} />
-          <Route path="/gestion" element={<Gestion />} />
-          <Route path="/reports" element={<Reports />} />
-          <Route path="/emblems-admin" element={<EmblemsAdmin />} />
+          <Route path="/gestion" element={<AdminRoute area="gestion"><Gestion /></AdminRoute>} />
+          <Route path="/reports" element={<AdminRoute area="reports"><Reports /></AdminRoute>} />
+          <Route path="/emblems-admin" element={<AdminRoute area="emblems"><EmblemsAdmin /></AdminRoute>} />
           <Route path="/commands" element={<Commands />} />
           <Route path="/community" element={<Community />} />
-          <Route path="/users" element={<Users />} />
+          <Route path="/users" element={<AdminRoute area="users"><Users /></AdminRoute>} />
         </Route>
 
         <Route path="*" element={<NotFound />} />

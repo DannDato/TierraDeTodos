@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, Search, Trash2 } from 'lucide-react';
 import api from '../../../api/axios';
+import ReleaseAssetField from './ReleaseAssetField';
+import AlertModal from '../../../elements/AlertModal';
 
 const endpoint = '/admin/game-mods';
 const maxSize = 64 * 1024 ** 2;
@@ -14,12 +16,14 @@ function formatSize(bytes) {
 
 export default function GameModsManagerView() {
   const [mods, setMods] = useState([]);
+  const [search, setSearch] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [uploadStatus, setUploadStatus] = useState('');
   const [changingAvailability, setChangingAvailability] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null);
   const [downloading, setDownloading] = useState(null);
   const [editing, setEditing] = useState(null);
   const [savingDescription, setSavingDescription] = useState(false);
@@ -28,6 +32,8 @@ export default function GameModsManagerView() {
   const [notice, setNotice] = useState('');
   const [warnings, setWarnings] = useState([]);
   const busy = loading || Boolean(uploadStatus) || changingAvailability || savingDescription;
+  const visibleMods = mods.filter(mod => [mod.name, mod.fileName, mod.description]
+    .some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -42,12 +48,10 @@ export default function GameModsManagerView() {
     return () => controller.abort();
   }, []);
 
-  function selectFile(event) {
-    const selected = event.target.files[0];
+  function selectFile(selected) {
     setError('');
     setNotice('');
     if (selected && (!/\.jar$/i.test(selected.name) || selected.size < 22 || selected.size > maxSize)) {
-      event.target.value = '';
       setFile(null);
       setError('Selecciona un archivo .jar válido de hasta 64 MiB.');
       return;
@@ -128,6 +132,24 @@ export default function GameModsManagerView() {
     }
   }
 
+  async function removeMod() {
+    if (!pendingDelete || busy) return;
+    const mod = pendingDelete;
+    setPendingDelete(null);
+    setChangingAvailability(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.delete(endpoint + '/' + mod.id);
+      setMods(current => current.filter(item => item.id !== mod.id));
+      if (editing?.id === mod.id) setEditing(null);
+      setNotice('Mod eliminado definitivamente.');
+    } catch (failure) {
+      setError(failure.response?.data?.message || 'No se pudo eliminar el mod.');
+    } finally {
+      setChangingAvailability(false);
+    }
+  }
   async function download(mod) {
     if (downloading) return;
     setDownloading(mod.id);
@@ -158,21 +180,18 @@ export default function GameModsManagerView() {
             Nombre del mod
             <input type="text" value={name} onChange={event => setName(event.target.value)}
               maxLength={150} disabled={busy} required placeholder="Ej. Iluminación dinámica"
-              className="mt-2 block w-full rounded-xl border border-white/15 bg-black/20 px-3 py-2" />
+              className="mt-2 block min-h-11 w-full rounded-xl border border-white/15 bg-black/20 px-3 py-2 text-[var(--ins-text-white)] outline-none focus:border-[var(--secondary-color)]" />
           </label>
-          <label className="block min-w-0 text-sm font-semibold">
-            Archivo .jar
-            <input type="file" accept=".jar" onChange={selectFile} disabled={busy} required
-              className="mt-2 block w-full rounded-xl border border-white/15 bg-black/20 px-3 py-2 file:mr-3 file:cursor-pointer file:font-semibold [color-scheme:dark]" />
-          </label>
+          <ReleaseAssetField title="Archivo JAR" value={file?.name} onUpload={selectFile} accept=".jar"
+            disabled={busy} placeholder="Seleccionar JAR · hasta 64 MiB" />
           <label className="col-span-full block min-w-0 text-sm font-semibold @3xl:row-start-2">
             Descripción <span className="font-normal text-[var(--ins-text-gray)]">(opcional)</span>
             <textarea value={description} onChange={event => setDescription(event.target.value)}
               maxLength={500} rows={2} disabled={busy} placeholder="¿Qué agrega o cambia este mod?"
-              className="mt-2 block w-full resize-y rounded-xl border border-white/15 bg-black/20 px-3 py-2" />
+              className="mt-2 block w-full resize-y rounded-xl border border-white/15 bg-black/20 px-3 py-2 text-[var(--ins-text-white)] outline-none focus:border-[var(--secondary-color)]" />
           </label>
           <button type="submit" disabled={busy || !file || !name.trim()}
-            className="justify-self-start rounded-xl bg-[var(--secondary-color)] px-4 py-2 text-sm font-bold text-black disabled:opacity-50">
+            className="justify-self-start rounded-xl bg-[var(--secondary-color)] px-4 py-2 text-sm font-bold text-[var(--ins-text-white)] disabled:opacity-50">
             Subir mod
           </button>
         </div>
@@ -191,8 +210,19 @@ export default function GameModsManagerView() {
       {!loading && !listError && !mods.length && (
         <p className="text-sm text-[var(--ins-text-gray)]">Todavía no hay mods en el catálogo.</p>
       )}
+      {mods.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative min-w-0 flex-1 sm:max-w-sm">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ins-text-gray)]" />
+            <input className="min-h-11 w-full rounded-xl border border-white/15 bg-black/20 py-2 pl-9 pr-3 text-sm text-[var(--ins-text-white)] outline-none focus:border-[var(--secondary-color)]"
+              value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar mod…" aria-label="Buscar mod" />
+          </div>
+          <p className="text-xs text-[var(--ins-text-gray)]">{visibleMods.length} de {mods.length} mods · {mods.filter(mod => mod.enabled).length} habilitados</p>
+        </div>
+      )}
+      {mods.length > 0 && !visibleMods.length && <p className="text-sm text-[var(--ins-text-gray)]">No se encontraron mods.</p>}
       <ul className="divide-y divide-white/10">
-        {mods.map(mod => (
+        {visibleMods.map(mod => (
           <li key={mod.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
             <div className="min-w-0">
               <p className="flex flex-wrap items-center gap-2 break-words font-semibold">
@@ -216,6 +246,11 @@ export default function GameModsManagerView() {
                 className="rounded-xl border border-white/15 px-3 py-2 text-sm disabled:opacity-50">
                 {mod.enabled ? 'Deshabilitar' : 'Habilitar'}
               </button>
+              <button type="button" disabled={busy} onClick={() => setPendingDelete(mod)}
+                className="rounded-xl border border-rose-400/30 p-2 text-rose-300 transition hover:bg-rose-400/10 disabled:opacity-50"
+                aria-label={'Eliminar definitivamente ' + mod.name} title="Eliminar definitivamente">
+                <Trash2 size={16} />
+              </button>
             </div>
             {editing?.id === mod.id && (
               <form onSubmit={saveDescription} className="w-full space-y-2">
@@ -223,10 +258,10 @@ export default function GameModsManagerView() {
                   Descripción de {mod.name}
                   <textarea value={editing.description} disabled={busy} rows={2} maxLength={500}
                     onChange={event => setEditing(current => ({ ...current, description: event.target.value }))}
-                    className="mt-2 block w-full resize-y rounded-xl border border-white/15 bg-black/20 px-3 py-2" />
+                    className="mt-2 block w-full resize-y rounded-xl border border-white/15 bg-black/20 px-3 py-2 text-[var(--ins-text-white)] outline-none focus:border-[var(--secondary-color)]" />
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  <button type="submit" disabled={busy} className="rounded-xl bg-[var(--secondary-color)] px-3 py-2 text-sm font-bold text-black disabled:opacity-50">
+                  <button type="submit" disabled={busy} className="rounded-xl bg-[var(--secondary-color)] px-3 py-2 text-sm font-bold text-[var(--ins-text-white)] disabled:opacity-50">
                     {savingDescription ? 'Guardando…' : 'Guardar'}
                   </button>
                   <button type="button" disabled={busy} onClick={() => setEditing(null)} className="rounded-xl border border-white/15 px-3 py-2 text-sm disabled:opacity-50">
@@ -238,6 +273,9 @@ export default function GameModsManagerView() {
           </li>
         ))}
       </ul>
+      <AlertModal isOpen={Boolean(pendingDelete)} type="warning" title="Eliminar mod"
+        message={'Se eliminará ' + (pendingDelete?.name ?? '') + ' del catálogo y, si fue subido a R2, su archivo. Solo es posible si ninguna publicación lo utiliza.'}
+        confirmText="Eliminar definitivamente" onClose={() => setPendingDelete(null)} onConfirm={removeMod} />
     </section>
   );
 }

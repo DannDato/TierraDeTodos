@@ -72,7 +72,7 @@ export async function getGameVersion(req, res) {
   }
 
   const publication = await latestGamePublication();
-  if (publication && req.query.format !== '2') {
+  if (publication && req.query.format !== '3' && (req.query.format !== '2' || publication.settings?.fancyMenu)) {
     return res.status(426).json({ message: 'Actualiza el launcher para instalar el manifiesto común.' });
   }
   const gpu = req.query.gpu;
@@ -119,6 +119,14 @@ export async function getGameVersion(req, res) {
     serverAddress: publication?.settings?.automaticProfiles
       ? publication.settings.serverAddress ?? null
       : publication?.settings?.serverAddress ?? release.server_address ?? null,
+    fancyMenu: publication?.settings?.fancyMenu?.enabled === true ? {
+      enabled: true,
+      config: {
+        objectKey: publication.settings.fancyMenu.objectKey,
+        sizeBytes: publication.settings.fancyMenu.sizeBytes,
+        url: getR2PublicUrl(publication.settings.fancyMenu.objectKey),
+      },
+    } : { enabled: false },
     backgroundUrl: getR2PublicUrl(publication?.settings ? publicationBackgroundKey(publication) : release.background_object_key),
     game: {
       version: game.game_version,

@@ -1,3 +1,4 @@
+import { getAdminAccess } from '../middlewares/adminAccess.js';
 import { WebSocket, WebSocketServer } from 'ws';
 import { verifyToken } from '../middlewares/verifyToken.js';
 
@@ -105,9 +106,9 @@ export function attachLauncherSessions(server, path) {
         peers.add(socket);
         subscriptions.set(userId, peers);
         const permissions = request.user.permissions;
-        if (permissions.includes('tickets.view') || permissions.includes('tickets.manage')) {
+        if (getAdminAccess(request.user).routes.reports && (permissions.includes('tickets.view') || permissions.includes('tickets.manage'))) {
           socket.reportAccess = 'all';
-        } else if (permissions.includes('tickets.police')) {
+        } else if (getAdminAccess(request.user).routes.reports && permissions.includes('tickets.police')) {
           socket.reportAccess = 'police';
         }
         if (socket.browserClient && socket.reportAccess) reportSubscribers.add(socket);

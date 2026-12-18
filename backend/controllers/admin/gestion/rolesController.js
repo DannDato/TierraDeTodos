@@ -4,6 +4,8 @@ import { db, models } from '../../../models/index.js';
 import handleError from '../../../handlers/handleError.js';
 import { applyRolePresetPermissions } from '../../../helpers/applyRolePresetPermissions.js';
 
+const reservedRoleNames = new Set(['SUPER-ADMIN', 'ADMIN', 'USER', 'MOD', 'MODERATOR', 'POLICE', 'STREAMER', 'VIP', 'PERIODISTA']);
+
 class RolesController {
   getRoles = async (req, res) => {
     try {
@@ -50,7 +52,7 @@ class RolesController {
         return res.status(400).json({ message: 'Valores inválidos para asignable o active' });
       }
 
-      if (req.user.account !== 'ACTIVE' || ['ADMIN', 'SUPER-ADMIN'].includes(normalizedRole)) {
+      if (req.user.account !== 'ACTIVE' || reservedRoleNames.has(normalizedRole)) {
         await transaction.rollback();
         return res.status(403).json({ message: 'No puedes crear un rol reservado.' });
       }
@@ -61,6 +63,11 @@ class RolesController {
         return res.status(409).json({ message: 'Ya existe un role con ese nombre' });
       }
 
+      if (await models.Users.count({ where: { role: normalizedRole }, transaction }) ||
+          await models.PresetPermissions.count({ where: { role: normalizedRole }, transaction })) {
+        await transaction.rollback();
+        return res.status(409).json({ message: 'Hay usuarios o permisos asociados a ese nombre de rol. Revisa los datos existentes antes de recrearlo.' });
+      }
       const newRole = await models.Roles.create(
         {
           role: normalizedRole,
@@ -116,13 +123,14 @@ class RolesController {
         return res.status(400).json({ message: 'ID de role inválido' });
       }
 
-      const roleRecord = await models.Roles.findByPk(roleId, { transaction });
+      const roleRecord = await models.Roles.findByPk(roleId, { transaction, lock: true });
       if (!roleRecord) {
         await transaction.rollback();
         return res.status(404).json({ message: 'Role no encontrado' });
       }
 
-      if (req.user.account !== 'ACTIVE' || !canManageRole(req.user, roleRecord.role)) {
+      const scope = await getAdminPermissionScope(req.user, transaction);
+      if (req.user.account !== 'ACTIVE' || !await scope.canManageRole(roleRecord.role)) {
         await transaction.rollback();
         return res.status(403).json({ message: 'No puedes modificar este rol protegido.' });
       }
@@ -145,8 +153,27 @@ class RolesController {
 
       const oldRoleName = roleRecord.role;
       const roleChanged = oldRoleName !== nextRole;
+      if (roleChanged && (reservedRoleNames.has(oldRoleName) || reservedRoleNames.has(nextRole))) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes renombrar roles reservados del sistema.' });
+      }
+      const changesAccess = roleChanged || (active !== undefined && active !== roleRecord.active)
+        || (asignable !== undefined && asignable !== roleRecord.asignable);
+      const affectedUsers = changesAccess ? await models.Users.findAll({
+        where: { role: oldRoleName }, attributes: ['id', 'role'], transaction, lock: true,
+      }) : [];
+      for (const user of affectedUsers) {
+        if (!await scope.canManageUser(user)) {
+          await transaction.rollback();
+          return res.status(403).json({ message: 'Hay cuentas en este rol que están fuera de tu alcance.' });
+        }
+      }
 
       if (roleChanged) {
+        if (await models.PresetPermissions.count({ where: { role: nextRole }, transaction }) || await models.Users.count({ where: { role: nextRole }, transaction })) {
+          await transaction.rollback();
+          return res.status(409).json({ message: 'El nombre de destino tiene permisos o usuarios asociados.' });
+        }
         const duplicated = await models.Roles.findOne({ where: { role: nextRole }, transaction });
         if (duplicated) {
           await transaction.rollback();
@@ -169,9 +196,11 @@ class RolesController {
           { role: nextRole },
           { where: { role: oldRoleName }, transaction }
         );
+        await models.PresetPermissions.update({ role: nextRole }, { where: { role: oldRoleName }, transaction });
       }
 
       await transaction.commit();
+      for (const user of affectedUsers) notifyLauncherSession(user.id);
 
       await req.logAction({
         accion: 'Role actualizado',
@@ -208,20 +237,21 @@ class RolesController {
         return res.status(400).json({ message: 'ID de role inválido' });
       }
 
-      const roleRecord = await models.Roles.findByPk(roleId, { transaction });
+      const roleRecord = await models.Roles.findByPk(roleId, { transaction, lock: true });
       if (!roleRecord) {
         await transaction.rollback();
         return res.status(404).json({ message: 'Role no encontrado' });
       }
 
-      if (req.user.account !== 'ACTIVE' || !canManageRole(req.user, roleRecord.role)) {
+      const scope = await getAdminPermissionScope(req.user, transaction);
+      if (req.user.account !== 'ACTIVE' || !await scope.canManageRole(roleRecord.role)) {
         await transaction.rollback();
         return res.status(403).json({ message: 'No puedes modificar este rol protegido.' });
       }
 
-      if (roleRecord.role === 'USER') {
+      if (reservedRoleNames.has(roleRecord.role)) {
         await transaction.rollback();
-        return res.status(400).json({ message: 'No se puede eliminar el role USER por ser predeterminado' });
+        return res.status(400).json({ message: 'No se puede eliminar un rol reservado del sistema' });
       }
 
       const usersUsingRole = await models.Users.count({ where: { role: roleRecord.role }, transaction });
@@ -230,6 +260,7 @@ class RolesController {
         return res.status(400).json({ message: 'No se puede eliminar: hay usuarios usando este role' });
       }
 
+      await models.PresetPermissions.destroy({ where: { role: roleRecord.role }, transaction });
       await roleRecord.destroy({ transaction });
       await transaction.commit();
 

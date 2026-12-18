@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { GetObjectCommand } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { UniqueConstraintError } from 'sequelize';
-import { models } from '../../../models/index.js';
+import { db, models } from '../../../models/index.js';
 import { createR2Client, getObjectKey, signReleaseUpload } from './gameVersionsController.js';
 import { launcherReleaseResponse } from '../../launcher/launcherReleasesController.js';
 
@@ -43,7 +43,7 @@ export async function publishLauncherRelease(req, res, next) {
       if (existing.objectKey !== objectKey || Number(existing.sizeBytes) !== size) {
         return res.status(409).json({ message: duplicate });
       }
-      return res.json({ release: launcherReleaseResponse(existing) });
+      return res.json({ release: { id: existing.id, ...launcherReleaseResponse(existing) } });
     }
   } catch (error) {
     return next(error);
@@ -73,9 +73,43 @@ export async function publishLauncherRelease(req, res, next) {
 
   try {
     const release = await models.LauncherVersions.create({ version: match[1], objectKey, sizeBytes: size });
-    return res.status(201).json({ release: launcherReleaseResponse(release) });
+    return res.status(201).json({ release: { id: release.id, ...launcherReleaseResponse(release) } });
   } catch (error) {
     if (error instanceof UniqueConstraintError) return res.status(409).json({ message: duplicate });
     return next(error);
+  }
+}
+
+export async function listLauncherReleases(_req, res) {
+  res.set('Cache-Control', 'private, no-store');
+  const releases = await models.LauncherVersions.findAll({ order: [['id', 'DESC']] });
+  return res.json({ releases: releases.map(release => ({ id: release.id, ...launcherReleaseResponse(release) })) });
+}
+
+export async function deleteOldLauncherRelease(req, res) {
+  if (!/^[1-9][0-9]{0,9}$/.test(req.params.id)) return res.status(400).json({ message: 'Versión inválida.' });
+  const id = Number(req.params.id);
+  try {
+    const result = await db.transaction(async transaction => {
+      const latest = await models.LauncherVersions.findOne({ order: [['id', 'DESC']], transaction, lock: true });
+      if (latest?.id === id) return 409;
+      const release = await models.LauncherVersions.findByPk(id, { transaction, lock: true });
+      if (!release) return 404;
+      if (!objectPattern.test(release.objectKey)) throw new Error('Clave del instalador inválida.');
+      const client = createR2Client();
+      try {
+        await client.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: release.objectKey }), {
+          abortSignal: AbortSignal.timeout(15_000),
+        });
+      } finally { client.destroy(); }
+      await release.destroy({ transaction });
+      return 204;
+    });
+    if (result === 404) return res.status(404).json({ message: 'La versión ya no existe.' });
+    if (result === 409) return res.status(409).json({ message: 'El instalador vigente se conserva. Publica otro antes de eliminarlo.' });
+    return res.sendStatus(204);
+  } catch (error) {
+    console.error('No se pudo eliminar la versión de TDT:', error.name);
+    return res.status(502).json({ message: 'No se pudo eliminar el instalador. Vuelve a intentarlo.' });
   }
 }

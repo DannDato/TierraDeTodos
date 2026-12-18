@@ -211,6 +211,10 @@ class EditionsController {
       const nextNumber = String(number ?? editionRecord.number).trim();
       const nextStatus = String(status ?? editionRecord.status).trim().toUpperCase();
       const nextDescription = String(description ?? editionRecord.description ?? '').trim();
+      if (nextStatus !== editionRecord.status && !req.user.permissions?.includes('editions.gest')) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'Necesitas permiso para abrir o cerrar ediciones.' });
+      }
 
       if (!nextName || !nextNumber) {
         await transaction.rollback();
@@ -250,7 +254,7 @@ class EditionsController {
         return res.status(409).json({ message: 'Ya existe una edición con ese número' });
       }
 
-      if (nextStatus === 'ACTIVE') {
+      if (nextStatus === 'ACTIVE' && editionRecord.status !== 'ACTIVE') {
         await models.Edition.update(
           { status: 'INACTIVE' },
           { where: { status: 'ACTIVE' }, transaction }

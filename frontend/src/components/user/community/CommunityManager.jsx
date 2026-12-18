@@ -57,12 +57,6 @@ function RequestsTable({ requests = [], actionId = null, onApprove, onReject }) 
       ),
     },
     {
-      key: "email",
-      header: "Email",
-      cellClassName: "text-[var(--ins-text-white)] whitespace-nowrap",
-      render: (request) => request?.email || "Sin correo",
-    },
-    {
       key: "requestedAt",
       header: "Solicitud",
       cellClassName: "text-[var(--ins-text-white)] whitespace-nowrap",

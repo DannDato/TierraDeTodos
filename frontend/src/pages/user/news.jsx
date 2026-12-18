@@ -1,6 +1,7 @@
+import NewsListCard from "../../components/user/NewsListCard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight, Download, Heart, Newspaper, Pencil, Plus, Save, Send, Trash2, UserRound, X } from "lucide-react";
+import { Download, Heart, Newspaper, Pencil, Plus, Save, Send, Trash2, UserRound, X } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import api from "../../api/axios";
@@ -203,7 +204,8 @@ function News() {
   }, [filteredNews]);
 
   const featuredNews = sortedNews[0] || null;
-  const regularNews = featuredNews ? sortedNews.filter((item) => item.id !== featuredNews.id) : sortedNews;
+  const secondNews = sortedNews[1] || null;
+  const regularNews = sortedNews.slice(2);
 
   const typeColorMap = useMemo(() => {
     const map = {};
@@ -787,8 +789,9 @@ function News() {
                   <Newspaper size={24} style={{ color: "var(--secondary-color)" }}/>
                   Ultima noticia destacada
                 </h2>
+                <div className={`grid min-w-0 grid-cols-1 items-stretch gap-3 ${secondNews ? "lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" : ""}`}>
                 <div
-                  className="relative h-80 w-full overflow-hidden cursor-pointer mb-4 box-main group"
+                  className="relative min-h-64 w-full overflow-hidden cursor-pointer box-main group focus:outline-none focus:ring-2 focus:ring-[var(--secondary-color)]/60 lg:min-h-72"
                   role="button"
                   tabIndex={0}
                   onClick={() => openNewsModal(featuredNews)}
@@ -801,12 +804,12 @@ function News() {
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
 
-                  <div className="absolute bottom-0 left-0 p-8 w-full">
+                  <div className="absolute bottom-0 left-0 p-5 sm:p-6 w-full">
                     <span className="inline-block px-3 py-1 text-[10px] font-black uppercase tracking-wider text-white rounded-md mb-3" style={{ backgroundColor: getBadgeColor(featuredNews.type) }}>
                       {featuredNews.type}
                     </span>
                     <div className="flex items-center justify-between gap-4 mb-2">
-                      <h2 className="text-3xl font-extrabold text-white drop-shadow-lg leading-tight">{featuredNews.title}</h2>
+                      <h2 className="text-xl sm:text-2xl font-extrabold text-white drop-shadow-lg leading-tight line-clamp-2">{featuredNews.title}</h2>
                       <button
                         type="button"
                         className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 bg-black/30 hover:bg-black/45 border border-white/20 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
@@ -821,65 +824,36 @@ function News() {
                     <p className="text-gray-200 text-sm max-w-xl drop-shadow-md line-clamp-2">{featuredNews.description}</p>
                   </div>
                 </div>
+                {secondNews && (
+                  <NewsListCard key={secondNews.id}
+                    article={secondNews} badgeColor={getBadgeColor(secondNews.type)}
+                    liked={isNewsLiked(secondNews.id)}
+                    pending={pendingNewsLikes.current.has(Number(secondNews.id))}
+                    onOpen={openNewsModal} onLike={handleToggleLike}
+                  />
+                )}
+                </div>
               </div>
             )}
 
-            <div>
-              <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-[var(--ins-text-white)] mt-20">
-                <Newspaper size={24} style={{ color: "var(--secondary-color)" }}/>
-                Noticias anteriores
-              </h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
-                {regularNews.map((article) => (
-                  <div
-                    key={article.id}
-                    className="overflow-hidden cursor-pointer group flex flex-col modal-main focus:outline-none focus:ring-2 focus:ring-[var(--secondary-color)]/60"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => openNewsModal(article)}
-                    onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openNewsModal(article); } }}
-                  >
-                    <div className="h-40 overflow-hidden relative">
-                      <img
-                        src={article.image}
-                        alt={article.title}
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                      />
-                    </div>
-                    <div className="p-6 flex flex-col flex-1 relative pb-16">
-                      <div className="flex items-center justify-between mb-3">
-                        <span className="px-2 py-0.5 text-[10px] font-bold uppercase text-white rounded-md" style={{ backgroundColor: getBadgeColor(article.type) }}>
-                          {article.type}
-                        </span>
-                        <span className="text-xs text-[var(--white-color)] font-medium">{article.dateLabel}</span>
-                      </div>
-                      <h3 className="text-lg font-bold text-[var(--ins-text-white)] mb-2 leading-tight group-hover:text-[var(--secondary-color)] transition-colors">
-                        {article.title}
-                      </h3>
-                      <p className="text-sm text-[var(--gray-color)] flex-1 line-clamp-3">{article.description}</p>
-                      <button
-                        type="button"
-                        className="mt-4 flex items-center text-[var(--secondary-color)] text-sm font-bold"
-                        onClick={(e) => { e.stopPropagation(); openNewsModal(article); }}
-                        tabIndex={-1}
-                      >
-                        Leer más <ChevronRight size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        className="absolute bottom-5 right-5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 bg-black/25 hover:bg-black/40 border border-white/15 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                        onClick={(event) => handleToggleLike(event, article)}
-                        disabled={pendingNewsLikes.current.has(Number(article.id))}
-                        aria-label={isNewsLiked(article.id) ? "Quitar like" : "Dar like"}
-                      >
-                        <Heart size={15} className={isNewsLiked(article.id) ? "text-red-500 fill-red-500" : "text-[var(--ins-text-white)]"} />
-                        <span className="text-xs font-semibold text-[var(--ins-text-white)]">{Number(article.likesCount || 0)}</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
+            {regularNews.length > 0 && (
+              <div>
+                <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-[var(--ins-text-white)] mt-8">
+                  <Newspaper size={24} style={{ color: "var(--secondary-color)" }}/>
+                  Noticias anteriores
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
+                  {regularNews.map((article) => (
+                    <NewsListCard key={article.id}
+                      article={article} badgeColor={getBadgeColor(article.type)}
+                      liked={isNewsLiked(article.id)}
+                      pending={pendingNewsLikes.current.has(Number(article.id))}
+                      onOpen={openNewsModal} onLike={handleToggleLike}
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </>
           </div>
         )}

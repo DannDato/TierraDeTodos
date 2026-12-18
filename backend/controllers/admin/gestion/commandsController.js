@@ -1,3 +1,4 @@
+import { parseCommandPermissions } from '../../../utils/commandPermissions.js';
 import { db, models } from '../../../models/index.js';
 import handleError from '../../../handlers/handleError.js';
 
@@ -11,20 +12,6 @@ const normalizeBoolean = (value, defaultValue = true) => {
   }
   return defaultValue;
 };
-const parsePermissions = (value) => {
-  if (Array.isArray(value)) {
-    return [...new Set(value.map((item) => normalizeText(item)).filter(Boolean))];
-  }
-  if (!value) return [];
-  try {
-    const parsed = JSON.parse(String(value));
-    if (!Array.isArray(parsed)) return [];
-    return [...new Set(parsed.map((item) => normalizeText(item)).filter(Boolean))];
-  } catch (_error) {
-    return [];
-  }
-};
-
 class CommandsAdminController {
   getAll = async (req, res) => {
     try {
@@ -40,7 +27,7 @@ class CommandsAdminController {
       return res.status(200).json({
         commands: commands.map((row) => ({
           ...row.toJSON(),
-          permissions: parsePermissions(row.permissions)
+          permissions: parseCommandPermissions(row.permissions) ?? []
         }))
       });
     } catch (error) {
@@ -74,9 +61,16 @@ class CommandsAdminController {
       const command = normalizeText(req.body?.command);
       const description = normalizeText(req.body?.description);
       const details = normalizeText(req.body?.details);
-      const permissions = parsePermissions(req.body?.permissions);
+      const permissions = parseCommandPermissions(req.body?.permissions === undefined ? [] : req.body.permissions);
       const active = normalizeBoolean(req.body?.active, true);
 
+      if (!permissions) return res.status(400).json({ message: 'Los permisos del comando deben ser una lista válida.' });
+      if (permissions.length) {
+        const known = await models.Permissions.findAll({ attributes: ['key'], where: { key: permissions, active: true } });
+        if (permissions.some(key => !known.some(row => row.key === key))) {
+          return res.status(400).json({ message: 'El comando contiene permisos inexistentes o desactivados.' });
+        }
+      }
       if (!command || !description) {
         return res.status(400).json({ message: 'Comando y descripciÃ³n son obligatorios.' });
       }
@@ -125,9 +119,16 @@ class CommandsAdminController {
       const command = normalizeText(req.body?.command ?? current.command);
       const description = normalizeText(req.body?.description ?? current.description);
       const details = normalizeText(req.body?.details ?? current.details);
-      const permissions = parsePermissions(req.body?.permissions ?? current.permissions);
+      const permissions = parseCommandPermissions(req.body?.permissions === undefined ? current.permissions : req.body.permissions);
       const active = req.body?.active === undefined ? Boolean(current.active) : normalizeBoolean(req.body?.active, Boolean(current.active));
 
+      if (!permissions) return res.status(400).json({ message: 'Los permisos del comando deben ser una lista válida.' });
+      if (permissions.length) {
+        const known = await models.Permissions.findAll({ attributes: ['key'], where: { key: permissions, active: true } });
+        if (permissions.some(key => !known.some(row => row.key === key))) {
+          return res.status(400).json({ message: 'El comando contiene permisos inexistentes o desactivados.' });
+        }
+      }
       if (!command || !description) {
         return res.status(400).json({ message: 'Comando y descripciÃ³n son obligatorios.' });
       }

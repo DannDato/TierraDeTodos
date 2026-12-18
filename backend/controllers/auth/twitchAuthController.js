@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 
 import { models } from '../../models/index.js';
+import { Op } from 'sequelize';
+import { verifyToken } from '../../middlewares/verifyToken.js';
 import { ctrlGoogleAuth } from './googleAuthController.js';
 import { setStat, incrementStat } from '../../helpers/achievementEngine.js';
 
@@ -76,11 +78,17 @@ class TwitchAuthController {
   callback = async (req, res) => {
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
     let stateRecord;
+    let claimed = false;
     try {
       const state = String(req.query.state || '');
       const stateHash = crypto.createHash('sha256').update(state).digest('hex');
       stateRecord = await models.OAuthStates.findOne({ where: { stateHash, provider: TWITCH_PROVIDER, used: false } });
       if (!stateRecord || stateRecord.expiresAt <= new Date()) throw new Error('El estado OAuth expiró o ya fue utilizado');
+      const [consumed] = await models.OAuthStates.update({ used: true }, {
+        where: { id: stateRecord.id, used: false, expiresAt: { [Op.gt]: new Date() } },
+      });
+      if (consumed !== 1) throw new Error('El estado OAuth expiró o ya fue utilizado');
+      claimed = true;
       if (req.query.error) throw new Error('El usuario canceló la autenticación de Twitch');
 
       const providerData = await this.exchangeCode(req.query.code);
@@ -115,7 +123,7 @@ class TwitchAuthController {
       await stateRecord.update({ result: JSON.stringify(result), used: true });
       return res.redirect(`${frontendUrl}/auth/twitch/callback?state=${encodeURIComponent(state)}`);
     } catch (error) {
-      if (stateRecord) await stateRecord.update({ result: JSON.stringify({ type: 'error', message: error.message }), used: true });
+      if (claimed) await stateRecord.update({ result: JSON.stringify({ type: 'error', message: 'No se pudo completar la autenticación. Vuelve a intentarlo.' }), used: true });
       await req.logAction({ accion: 'Error en callback OAuth Twitch', apartado: 'TwitchAuth', valor: error.message, type: 'error' });
       return res.redirect(`${frontendUrl}/auth/twitch/callback?state=${encodeURIComponent(req.query.state || '')}`);
     }
@@ -139,8 +147,17 @@ class TwitchAuthController {
       const stateHash = crypto.createHash('sha256').update(state).digest('hex');
       const record = await models.OAuthStates.findOne({ where: { stateHash, provider: TWITCH_PROVIDER, used: true } });
       if (!record || record.expiresAt <= new Date() || !record.result) return res.status(401).json({ message: 'El resultado OAuth expiró o ya fue utilizado' });
+      if (record.mode === 'connect') {
+        let authenticated = false;
+        await verifyToken(req, res, () => { authenticated = true; });
+        if (!authenticated) return;
+        if (Number(record.userId) !== Number(req.user.id)) {
+          return res.status(403).json({ message: 'No autorizado para consultar este resultado OAuth.' });
+        }
+      }
       const result = JSON.parse(record.result);
-      await record.destroy();
+      const consumed = await models.OAuthStates.destroy({ where: { id: record.id, used: true, expiresAt: { [Op.gt]: new Date() } } });
+      if (consumed !== 1) return res.status(401).json({ message: 'El resultado OAuth expiró o ya fue utilizado' });
       if (result.type === 'error') return res.status(409).json(result);
       return res.json(result);
     } catch (error) {

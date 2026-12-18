@@ -50,6 +50,14 @@ app.use(express.json());
 // Routing
 app.use(process.env.FOLDER || '', routes)
 
+app.use((error, req, res, next) => {
+    if (res.headersSent) return next(error);
+    const status = Number(error.status || error.statusCode);
+    const code = Number.isInteger(status) && status >= 400 && status < 500 ? status : 500;
+    if (code === 500) console.error('API ERROR:', error.name);
+    return res.status(code).json({ message: code === 500 ? 'Error interno del servidor' : 'Solicitud inválida' });
+});
+
 // Definir como se ha iniciado el proeycto
 
 const port = process.env.PORT || 3000;

@@ -1,5 +1,9 @@
+import { getAdminPermissionScope } from '../../../helpers/adminPermissionScope.js';
+import { notifyLauncherSession } from '../../../helpers/launcherSessions.js';
 import { db, models } from '../../../models/index.js';
 import handleError from '../../../handlers/handleError.js';
+
+const reservedStatuses = new Set(['ACTIVE', 'INACTIVE', 'BANNED', 'BLOCKED']);
 
 class StatusController {
   getStatuses = async (req, res) => {
@@ -54,6 +58,10 @@ class StatusController {
         return res.status(400).json({ message: 'Valores inválidos para asignable o active' });
       }
 
+      if (reservedStatuses.has(normalizedStatus)) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes crear un estatus reservado del sistema.' });
+      }
       const existingStatus = await models.system_statuses.findOne({
         where: { status: normalizedStatus },
         transaction
@@ -114,13 +122,13 @@ class StatusController {
         return res.status(400).json({ message: 'ID de estatus inválido' });
       }
 
-      const statusRecord = await models.system_statuses.findByPk(statusId, { transaction });
+      const statusRecord = await models.system_statuses.findByPk(statusId, { transaction, lock: true });
       if (!statusRecord) {
         await transaction.rollback();
         return res.status(404).json({ message: 'Estatus no encontrado' });
       }
 
-      if (statusRecord.immutable) {
+      if (statusRecord.immutable || reservedStatuses.has(statusRecord.status)) {
         await transaction.rollback();
         return res.status(403).json({ message: 'No se puede modificar un estatus protegido del sistema' });
       }
@@ -150,6 +158,22 @@ class StatusController {
 
       const oldStatus = statusRecord.status;
       const statusChanged = oldStatus !== nextStatus;
+      if (statusChanged && reservedStatuses.has(nextStatus)) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes renombrar un estatus a uno reservado.' });
+      }
+      const affectedUsers = statusChanged ? await models.Users.findAll({
+        where: { account: oldStatus }, attributes: ['id', 'role'], transaction, lock: true,
+      }) : [];
+      if (affectedUsers.length) {
+        const scope = await getAdminPermissionScope(req.user, transaction);
+        for (const user of affectedUsers) {
+          if (!await scope.canManageUser(user)) {
+            await transaction.rollback();
+            return res.status(403).json({ message: 'Hay cuentas con este estatus fuera de tu alcance.' });
+          }
+        }
+      }
 
       if (statusChanged) {
         const duplicated = await models.system_statuses.findOne({
@@ -191,6 +215,7 @@ class StatusController {
       }
 
       await transaction.commit();
+      for (const user of affectedUsers) notifyLauncherSession(user.id);
 
       await req.logAction({
         accion: 'Estatus actualizado',
@@ -226,13 +251,13 @@ class StatusController {
         return res.status(400).json({ message: 'ID de estatus inválido' });
       }
 
-      const statusRecord = await models.system_statuses.findByPk(statusId, { transaction });
+      const statusRecord = await models.system_statuses.findByPk(statusId, { transaction, lock: true });
       if (!statusRecord) {
         await transaction.rollback();
         return res.status(404).json({ message: 'Estatus no encontrado' });
       }
 
-      if (statusRecord.immutable) {
+      if (statusRecord.immutable || reservedStatuses.has(statusRecord.status)) {
         await transaction.rollback();
         return res.status(403).json({ message: 'No se puede eliminar un estatus protegido del sistema' });
       }

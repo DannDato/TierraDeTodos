@@ -9,7 +9,7 @@ class VerifyController {
   verifyAccess = async (req, res) => {
     const { codigo, usuario } = req.body ?? {};
     try {
-        if (typeof codigo !== "string" || !/^\d{6}$/.test(codigo) || typeof usuario !== "string" || !usuario.trim()) {
+        if (typeof codigo !== "string" || !/^\d{6}$/.test(codigo) || typeof usuario !== "string" || !usuario.trim() || usuario.length > 254) {
             await req.logAction({
                 accion: "Verificación de dispositivo fallida - datos incompletos",
                 apartado: "VerifyAccess",
@@ -37,7 +37,7 @@ class VerifyController {
                 condicion: "username/email lookup",
                 valor: usuario
             });
-            return res.status(400).json({ message: 'Usuario no encontrado' });
+            return res.status(400).json({ message: 'Código incorrecto o expirado' });
         }
         const now = Date.now();
         const windowTime = new Date(now - 5 * 60 * 1000);
@@ -103,7 +103,7 @@ class VerifyController {
     const { usuario } = req.body ?? {};
 
     try {
-        if (typeof usuario !== "string" || !usuario.trim()) {
+        if (typeof usuario !== "string" || !usuario.trim() || usuario.length > 254) {
             return res.status(400).json({ message: 'Usuario requerido' });
         }
 
@@ -125,7 +125,7 @@ class VerifyController {
                 valor: usuario,
                 type: "warn"
             });
-            return res.status(404).json({ message: 'Usuario no encontrado' });
+            return res.status(404).json({ message: 'No hay un código activo para reenviar. Vuelve a iniciar sesión.' });
         }
 
         const deviceHash = generateDeviceHash(req);

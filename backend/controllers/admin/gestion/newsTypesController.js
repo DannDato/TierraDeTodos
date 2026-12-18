@@ -120,7 +120,7 @@ class NewsTypesController {
         apartado: 'Gestion',
         userId: req.user?.id,
         username: req.user?.username,
-        valor: `typeId=${current.id}; name=${current.name}`,
+        valor: `typeId=${id}`,
         type: 'info'
       });
       return res.status(200).json({ message: 'Tipo eliminado correctamente' });

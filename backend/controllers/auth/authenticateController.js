@@ -27,10 +27,10 @@ class AuthenticateController {
     };
 
   authenticate = async (req, res) => {
-    const { usuario, password } = req.body;
+    const { usuario, password } = req.body ?? {};
     
     try {
-        if (!usuario || !password) {
+        if (typeof usuario !== 'string' || !usuario.trim() || usuario.length > 254 || typeof password !== 'string' || !password || Buffer.byteLength(password) > 1024) {
             await req.logAction({
                 accion: "Login fallido - datos incompletos",
                 apartado: "Login",
@@ -128,7 +128,7 @@ class AuthenticateController {
         // Usamos el hash dummy para conservar un tiempo de respuesta uniforme.
         const passwordHash = user.password || '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcg7b3XeKeUxWdeS86E36DRcra6';
         const isPasswordValid = await bcrypt.compare(password, passwordHash);
-        if (!isPasswordValid) {
+        if (!user.password || !isPasswordValid) {
             await models.Attempts.create({
                 user: user.id,
                 action_type: 'LOGIN',

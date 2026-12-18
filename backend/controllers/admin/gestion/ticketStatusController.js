@@ -88,6 +88,9 @@ class TicketStatusController {
         return res.status(409).json({ message: 'Ya existe un estatus con esa clave' });
       }
 
+      if (nextKey !== status.key && await models.tickets.count({ where: { statusKey: status.key } })) {
+        return res.status(409).json({ message: 'No puedes cambiar la clave de un estatus usado en tickets.' });
+      }
       status.key    = nextKey;
       status.name   = nextName;
       status.detail = nextDetail;
@@ -119,6 +122,9 @@ class TicketStatusController {
       if (!status) return res.status(404).json({ message: 'Estatus no encontrado' });
       if (status.immutable) return res.status(403).json({ message: 'No se puede eliminar un estatus protegido' });
 
+      if (await models.tickets.count({ where: { statusKey: status.key } })) {
+        return res.status(409).json({ message: 'No puedes eliminar un estatus usado en tickets.' });
+      }
       await status.destroy();
       await req.logAction({
         accion: 'Estatus de ticket eliminado',

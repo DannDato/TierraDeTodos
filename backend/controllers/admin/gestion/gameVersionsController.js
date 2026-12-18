@@ -4,9 +4,9 @@ import { open, unlink } from 'node:fs/promises';
 import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Op, UniqueConstraintError } from 'sequelize';
-import { models } from '../../../models/index.js';
+import { db, models } from '../../../models/index.js';
 import { gameVisualProfiles } from '../../../models/gameVersions.model.js';
-import { getR2PublicUrl } from '../../launcher/gameVersionsController.js';
+import { getR2PublicUrl, latestGamePublication } from '../../launcher/gameVersionsController.js';
 import { normalizeMinecraftServerAddress } from '../../../utils/minecraftServerAddress.js';
 
 const defaultForge = 'https://maven.minecraftforge.net/net/minecraftforge/forge/1.21.1-52.1.20/forge-1.21.1-52.1.20-installer.jar';
@@ -26,6 +26,11 @@ export function getObjectKey(input, extension) {
 }
 
 const assetPrefix = 'tdt-system/gameVersions/';
+
+export function getGameAssetKey(input, extension) {
+  const key = getObjectKey(input, extension);
+  return key?.startsWith(assetPrefix) ? key : null;
+}
 export const backgroundUploadLimit = 8 * 1024 ** 2;
 const r2UploadLimit = (5 * 1024 - 5) * 1024 ** 2;
 const forgeInstallerName = /^forge-(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)-installer\.jar$/;
@@ -111,6 +116,14 @@ export async function signModpackUpload(req, res) {
 
   const key = assetPrefix + profile + '/' + randomUUID() + '.zip';
   return signReleaseUpload(res, key, size, 'application/zip');
+}
+
+export async function signFancyMenuUpload(req, res) {
+  const { size } = req.body ?? {};
+  if (!Number.isSafeInteger(size) || size < 22 || size > 64 * 1024 ** 2) {
+    return res.status(400).json({ message: 'Selecciona un ZIP de hasta 64 MiB.' });
+  }
+  return signReleaseUpload(res, assetPrefix + 'fancyMenu/' + randomUUID() + '.zip', size, 'application/zip');
 }
 
 export async function signForgeUpload(req, res) {
@@ -212,8 +225,7 @@ export function resolveForgeUrl(input) {
   const [, minecraft, forge] = match;
   const release = `${minecraft}-${forge}`;
   const official = `https://maven.minecraftforge.net/net/minecraftforge/forge/${release}/forge-${release}-installer.jar`;
-  const r2 = URL.parse(process.env.R2_PUBLIC_URL ?? '');
-  const isR2 = r2 && url.origin === r2.origin && url.pathname.startsWith(r2.pathname.replace(/\/+$/, '') + '/');
+  const isR2 = Boolean(getGameAssetKey(url.href, /\.jar$/i));
   if (url.href !== URL.parse(configured)?.href && url.href !== official && !isR2) return null;
   return { url, minecraft, forge };
 }
@@ -286,7 +298,7 @@ export async function createRelease(req, res) {
   if (!gameVisualProfiles.includes(profile)) {
     return res.status(400).json({ message: 'Selecciona un perfil o una variante visual válida.' });
   }
-  const key = getObjectKey(typeof url === 'string' ? url.trim() : url, /\.zip$/i);
+  const key = getGameAssetKey(typeof url === 'string' ? url.trim() : url, /\.zip$/i);
   if (!key || typeof published !== 'boolean') {
     return res.status(400).json({ message: 'Pega la URL pública de un ZIP del R2 de Tierra de Todos e indica si se publica.' });
   }
@@ -302,7 +314,7 @@ export async function createRelease(req, res) {
     return res.status(400).json({ message: 'La URL del fondo debe ser texto.' });
   }
   const background = backgroundUrl.trim();
-  const backgroundKey = background ? getObjectKey(background, /\.(png|jpe?g)$/i) : null;
+  const backgroundKey = background ? getGameAssetKey(background, /\.(png|jpe?g)$/i) : null;
   if (background && !backgroundKey) {
     return res.status(400).json({ message: 'Usa la URL pública de una imagen PNG o JPG del R2 de Tierra de Todos.' });
   }
@@ -340,6 +352,7 @@ export async function createRelease(req, res) {
     return res.status(422).json({ message: 'No se pudo comprobar el tamaño del ZIP o del instalador de Forge. Revisa que ambos estén disponibles.' });
   }
 
+  if (size > r2UploadLimit) return res.status(422).json({ message: 'El ZIP supera el máximo permitido.' });
   const published_at = published ? new Date() : null;
   address ??= await latestSetting(profile, 'server_address');
   const backgroundObjectKey = backgroundKey ?? await latestSetting(profile, 'background_object_key');
@@ -380,9 +393,16 @@ export async function deleteRelease(req, res) {
     return res.status(400).json({ message: 'Versión inválida.' });
   }
 
-  const removed = await models.GameVersions.destroy({ where: { id } });
-  if (!removed) {
-    return res.status(404).json({ message: 'La versión no existe.' });
-  }
+  const result = await db.transaction(async transaction => {
+    const release = await models.GameVersions.findByPk(id, { transaction, lock: true });
+    if (!release) return 404;
+    const publication = await latestGamePublication(transaction);
+    if (Object.values(publication?.profiles ?? {}).some(profile => Number(profile?.id) === id) ||
+        (!publication && release.published)) return 409;
+    await release.destroy({ transaction });
+    return 204;
+  });
+  if (result === 404) return res.status(404).json({ message: 'La versión no existe.' });
+  if (result === 409) return res.status(409).json({ message: 'La versión visual está en la publicación vigente. Publica otra revisión antes de eliminarla.' });
   return res.status(204).end();
 }

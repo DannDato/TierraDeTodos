@@ -1,5 +1,6 @@
+import { getAdminPermissionScope } from '../../../helpers/adminPermissionScope.js';
 import { revokeDeviceSessions } from '../../../helpers/deviceSessions.js';
-import { db } from '../../../models/index.js';
+import { db, models } from '../../../models/index.js';
 import { QueryTypes } from 'sequelize';
 import handleError from '../../../handlers/handleError.js';
 
@@ -241,7 +242,7 @@ class devicesController {
         return res.status(400).json({ message: 'Identificador de dispositivo invalido' });
       }
 
-      if (!userId) {
+      if (!Number.isSafeInteger(userId) || userId <= 0) {
         await transaction.rollback();
         return res.status(400).json({ message: 'ID de usuario invalido' });
       }
@@ -249,6 +250,18 @@ class devicesController {
       if (!['PENDING', 'AUTHORIZED', 'DENIED'].includes(authorized)) {
         await transaction.rollback();
         return res.status(400).json({ message: 'Valor de authorized invalido' });
+      }
+
+      const target = await models.Users.findByPk(userId, { attributes: ['id', 'role'], transaction, lock: true });
+      if (!target) {
+        await transaction.rollback();
+        return res.status(404).json({ message: 'Usuario no encontrado' });
+      }
+      const scope = await getAdminPermissionScope(req.user, transaction);
+      const ownDevice = Number(req.user.id) === userId;
+      if (req.user.account !== 'ACTIVE' || (ownDevice ? authorized !== 'DENIED' : !await scope.canManageUser(target))) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'No puedes modificar la autorización de este dispositivo.' });
       }
 
       const ownerRows = await db.query(

@@ -86,13 +86,20 @@ class StreamerController {
         return res.status(400).json({ message: 'Link y nombre de comunidad son obligatorios.' });
       }
 
+      if (!URL.canParse(link) || !['https:', 'http:'].includes(new URL(link).protocol)) {
+        return res.status(400).json({ message: 'El enlace del canal debe ser una URL HTTP o HTTPS.' });
+      }
+
       let current = await models.streamer.findOne({ where: { userID } });
       const previous = current?.image || null;
       let image = previous;
 
       if (req.file) {
         image = await this.uploadImage(req.file, userID);
-      } else if (imageInput) {
+      } else if (imageInput && imageInput !== previous) {
+        if (!getOwnedR2ImageKey(imageInput, { folder: 'streamers', ownerId: userID, stem: 'streamer' })) {
+          return res.status(400).json({ message: 'La imagen debe pertenecer a tu perfil.' });
+        }
         image = imageInput;
       }
 

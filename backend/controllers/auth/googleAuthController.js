@@ -14,7 +14,7 @@ class GoogleAuthController {
   buildUserFolio = (userId) => `TDT-${String(userId).padStart(8, '0')}`;
 
   verifyGoogleCredential = async (credential) => {
-    if (!process.env.GOOGLE_CLIENT_ID || !credential) return null;
+    if (!process.env.GOOGLE_CLIENT_ID || typeof credential !== 'string' || credential.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(credential)) return null;
     const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
     const ticket = await client.verifyIdToken({ idToken: credential, audience: process.env.GOOGLE_CLIENT_ID });
     const payload = ticket.getPayload();
@@ -104,9 +104,10 @@ class GoogleAuthController {
     let transaction;
     try {
       const { username, registrationToken } = req.body || {};
-      if (!username || !/^[a-zA-Z0-9_.-]{3,30}$/.test(username)) return res.status(400).json({ message: 'El nombre de usuario debe tener entre 3 y 30 caracteres válidos' });
-      const registration = jwt.verify(registrationToken, process.env.JWT_SECRET);
-      if (registration.purpose !== 'EXTERNAL_REGISTRATION' || !registration.provider || !registration.providerUserId) throw new Error('Token de registro externo inválido');
+      if (typeof username !== 'string' || !/^[a-zA-Z0-9_.-]{3,30}$/.test(username)) return res.status(400).json({ message: 'El nombre de usuario debe tener entre 3 y 30 caracteres válidos' });
+      if (typeof registrationToken !== 'string' || registrationToken.length > 8192) return res.status(401).json({ message: 'Token de registro externo inválido' });
+      const registration = jwt.verify(registrationToken, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+      if (registration.purpose !== 'EXTERNAL_REGISTRATION' || !['GOOGLE', 'TWITCH'].includes(registration.provider) || !registration.providerUserId || typeof registration.email !== 'string') return res.status(401).json({ message: 'Token de registro externo inválido' });
       if (await models.Users.findOne({ where: { username } })) return res.status(409).json({ message: 'El nombre de usuario ya existe' });
       if (await models.Users.findOne({ where: { email: registration.email } })) return res.status(409).json({ message: 'Este correo ya tiene una cuenta. Inicia sesión con tu método actual y vincula Google desde tu perfil.' });
       const edition = await getActualEdition();

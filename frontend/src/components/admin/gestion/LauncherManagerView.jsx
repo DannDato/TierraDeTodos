@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
-import { Download, Upload } from "lucide-react";
+import { Download, Trash2 } from "lucide-react";
 import api from "../../../api/axios";
 import Button from "../../../elements/Button";
+import ReleaseAssetField from "./ReleaseAssetField";
+import AlertModal from "../../../elements/AlertModal";
 
 const endpoint = "/admin/launcher/releases";
 
 export default function LauncherManagerView() {
   const [release, setRelease] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [pendingDelete, setPendingDelete] = useState(null);
   const [file, setFile] = useState(null);
   const [uploaded, setUploaded] = useState(null);
   const [working, setWorking] = useState(true);
@@ -17,8 +21,8 @@ export default function LauncherManagerView() {
 
   useEffect(() => {
     const controller = new AbortController();
-    api.get("/launcher/releases/latest", { signal: controller.signal })
-      .then(({ data }) => setRelease(data.release))
+    api.get(endpoint, { signal: controller.signal })
+      .then(({ data }) => { setHistory(data.releases); setRelease(data.releases[0] ?? null); })
       .catch(() => {
         if (!controller.signal.aborted) setError("No se pudo consultar la publicación actual.");
       })
@@ -54,6 +58,7 @@ export default function LauncherManagerView() {
       setProgress("Verificando y publicando…");
       const response = await api.post(endpoint, candidate);
       setRelease(response.data.release);
+      setHistory(current => [response.data.release, ...current.filter(item => item.version !== response.data.release.version)]);
       setPublished(true);
       setFile(null);
       setUploaded(null);
@@ -68,8 +73,21 @@ export default function LauncherManagerView() {
     }
   }
 
+  async function removeRelease() {
+    if (!pendingDelete || working) return;
+    const id = pendingDelete.id;
+    setPendingDelete(null);
+    setWorking(true);
+    setError("");
+    try {
+      await api.delete(endpoint + "/" + id);
+      setHistory(current => current.filter(item => item.id !== id));
+    } catch (failure) {
+      setError(failure.response?.data?.message || "No se pudo eliminar el instalador.");
+    } finally { setWorking(false); }
+  }
   return (
-    <div className="box-main p-5 md:p-6 space-y-5">
+    <section className="space-y-6 text-[var(--ins-text-white)]">
       <div>
         <h2 className="text-xl font-bold">Launcher</h2>
         <p className="mt-1 text-sm text-[var(--ins-text-gray)]">
@@ -91,18 +109,13 @@ export default function LauncherManagerView() {
       </div>
 
       <form onSubmit={publish} className="space-y-3">
-        <label className="block text-sm font-semibold" htmlFor="launcher-installer">Instalador de Windows</label>
-        <div className="flex flex-wrap items-center gap-3">
-          <input
-            id="launcher-installer"
-            type="file"
-            accept=".exe"
-            disabled={working}
-            onChange={(event) => { setFile(event.target.files[0] ?? null); setUploaded(null); setPublished(false); setError(""); }}
-            className="max-w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:px-3 file:py-2 file:font-semibold"
-          />
-          <Button type="submit" size="sm" disabled={working || !file} className="disabled:opacity-50 disabled:hover:scale-100">
-            <Upload size={16} /> {uploaded ? "Reintentar publicación" : "Publicar instalador"}
+        <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <ReleaseAssetField title="Instalador de Windows" value={file?.name} accept=".exe" disabled={working}
+            placeholder="Seleccionar instalador .exe" onUpload={selected => {
+              setFile(selected); setUploaded(null); setPublished(false); setError("");
+            }} />
+          <Button type="submit" size="sm" disabled={working || !file} className="min-h-11 text-[var(--ins-text-white)] disabled:opacity-50 disabled:hover:scale-100">
+            {uploaded ? "Reintentar publicación" : "Publicar instalador"}
           </Button>
         </div>
         <p className="text-xs text-[var(--ins-text-gray)]">Usa el archivo TDT-Setup-X.Y.Z.exe generado por electron-builder.</p>
@@ -111,7 +124,33 @@ export default function LauncherManagerView() {
       <div aria-live="polite" className="text-sm">
         {progress || (published && "Instalador publicado. Ya está disponible en Inicio.")}
       </div>
-      {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
-    </div>
+      {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+      {history.length > 0 && (
+        <section>
+          <h3 className="mb-2 font-semibold">Historial de instaladores</h3>
+          <ul className="divide-y divide-white/10">
+            {history.map(item => (
+              <li key={item.id} className="flex items-center justify-between gap-3 py-3">
+                <div>
+                  <p className="font-semibold">TDT {item.version}</p>
+                  <p className="text-xs text-[var(--ins-text-gray)]">{new Date(item.publishedAt).toLocaleString("es-MX")}</p>
+                </div>
+                {item.version === release?.version ? <span className="text-xs text-emerald-300">Vigente</span> : (
+                  <div className="flex items-center gap-2">
+                    <a href={item.url} className="rounded-xl border border-white/15 p-2 text-[var(--ins-text-white)] hover:bg-white/5" aria-label={"Descargar " + item.version}><Download size={16} /></a>
+                    <button type="button" disabled={working} onClick={() => setPendingDelete(item)}
+                      className="rounded-xl border border-rose-400/30 p-2 text-rose-300 hover:bg-rose-400/10 disabled:opacity-50"
+                      aria-label={"Eliminar " + item.version} title="Eliminar instalador"><Trash2 size={16} /></button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <AlertModal isOpen={Boolean(pendingDelete)} type="warning" title="Eliminar instalador anterior"
+        message={"El instalador TDT " + (pendingDelete?.version ?? "") + " se eliminará de R2 y del historial."}
+        confirmText="Eliminar" onClose={() => setPendingDelete(null)} onConfirm={removeRelease} />
+    </section>
   );
 }

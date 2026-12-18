@@ -101,6 +101,9 @@ class TicketCatalogsController {
         return res.status(409).json({ message: 'Ya existe un tipo con esa clave' });
       }
 
+      if (nextKey !== type.key && await models.tickets.count({ where: { typeKey: type.key } })) {
+        return res.status(409).json({ message: 'No puedes cambiar la clave de un tipo usado en tickets.' });
+      }
       type.key = nextKey;
       type.name = nextName;
       type.detail = nextDetail || null;
@@ -135,6 +138,9 @@ class TicketCatalogsController {
         return res.status(403).json({ message: 'No se puede eliminar un tipo protegido' });
       }
 
+      if (await models.tickets.count({ where: { typeKey: type.key } })) {
+        return res.status(409).json({ message: 'No puedes eliminar un tipo usado en tickets.' });
+      }
       await type.destroy();
       await req.logAction({
         accion: 'Tipo de ticket eliminado',
@@ -219,6 +225,9 @@ class TicketCatalogsController {
         return res.status(409).json({ message: 'Ya existe una prioridad con esa clave' });
       }
 
+      if (nextKey !== priority.key && await models.tickets.count({ where: { priorityKey: priority.key } })) {
+        return res.status(409).json({ message: 'No puedes cambiar la clave de una prioridad usada en tickets.' });
+      }
       priority.key = nextKey;
       priority.name = nextName;
       priority.detail = nextDetail || null;
@@ -253,6 +262,9 @@ class TicketCatalogsController {
         return res.status(403).json({ message: 'No se puede eliminar una prioridad protegida' });
       }
 
+      if (await models.tickets.count({ where: { priorityKey: priority.key } })) {
+        return res.status(409).json({ message: 'No puedes eliminar una prioridad usada en tickets.' });
+      }
       await priority.destroy();
       await req.logAction({
         accion: 'Prioridad de ticket eliminada',

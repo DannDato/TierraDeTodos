@@ -27,9 +27,10 @@ export const checkPermissions = (requiredPermissions = []) => {
 
     req.requiredPermissions = normalizedPermissions;
 
+
+    if (!req.user?.id) return res.status(401).json({ message: 'Sesión no autorizada' });
     if (normalizedPermissions.length === 0) {
-      req.permissionGranted = true;
-      return next();
+      return res.status(403).json({ message: 'Permiso requerido no configurado' });
     }
 
     try {
@@ -77,7 +78,7 @@ export const checkPermissions = (requiredPermissions = []) => {
         type: 'error'
       });
 
-      return res.status(500).json({ message: 'Error interno del servidor', error: error.message });
+      return res.status(500).json({ message: 'Error interno del servidor' });
     }
   };
 };

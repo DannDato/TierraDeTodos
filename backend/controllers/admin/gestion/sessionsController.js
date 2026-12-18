@@ -1,4 +1,4 @@
-import { canManageRole } from '../../../helpers/adminPermissionScope.js';
+import { getAdminPermissionScope } from '../../../helpers/adminPermissionScope.js';
 import { db, models } from '../../../models/index.js';
 import { QueryTypes } from 'sequelize';
 import handleError from '../../../handlers/handleError.js';
@@ -85,7 +85,7 @@ class sessionsController {
           {
             model: models.Users,
             as: 'user',
-            attributes: ['username', 'role']
+            attributes: ['id', 'username', 'role']
           }
         ]
       });
@@ -94,7 +94,9 @@ class sessionsController {
         return res.status(404).json({ message: 'Sesion no encontrada' });
       }
 
-      if (req.user.account !== 'ACTIVE' || (req.user.id !== session.userId && !canManageRole(req.user, session.user?.role))) {
+      const ownSession = Number(req.user.id) === Number(session.userId);
+      const scope = await getAdminPermissionScope(req.user);
+      if (req.user.account !== 'ACTIVE' || (!ownSession && (!session.user || !await scope.canManageUser(session.user)))) {
         return res.status(403).json({ message: 'No puedes revocar esta sesión.' });
       }
 

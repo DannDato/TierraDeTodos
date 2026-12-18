@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Op } from 'sequelize';
 import bcrypt from 'bcrypt';
 import { db, models } from '../../models/index.js';
+import { notifyRevokedSessions } from '../../helpers/launcherSessions.js';
 import { sendPasswordRecoveryEmail } from '../../helpers/emailTemplates.js';
 
 const tokenType = 'password_recovery';
@@ -108,6 +109,7 @@ class PasswordRecoveryController {
         return null;
       });
       if (result) return res.status(400).json({ message: result });
+      notifyRevokedSessions(existing.userId);
       try {
         await req.logAction?.({ accion: 'Contraseña restablecida', apartado: 'PasswordRecovery', userId: existing.userId, type: 'info' });
       } catch { /* la contraseña ya quedó restablecida */ }

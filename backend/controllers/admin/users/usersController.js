@@ -125,7 +125,7 @@ class UsersController {
   getAdminUserById = async (req, res) => {
     try {
       const userId = Number(req.params.id);
-      if (!userId) {
+      if (!Number.isSafeInteger(userId) || userId < 1) {
         return res.status(400).json({ message: 'ID de usuario inválido' });
       }
 
@@ -318,7 +318,7 @@ class UsersController {
       const userId = Number(req.params.id);
       const { role } = req.body || {};
 
-      if (!userId) {
+      if (!Number.isSafeInteger(userId) || userId < 1) {
         await transaction.rollback();
         return res.status(400).json({ message: 'ID de usuario inválido' });
       }
@@ -404,7 +404,7 @@ class UsersController {
       const userId = Number(req.params.id);
       const { role, status, reason } = req.body || {};
 
-      if (!userId) {
+      if (!Number.isSafeInteger(userId) || userId < 1) {
         await transaction.rollback();
         return res.status(400).json({ message: 'ID de usuario inválido' });
       }
@@ -550,7 +550,7 @@ class UsersController {
       const userId = Number(req.params.id);
       const { permissionKeys } = req.body || {};
 
-      if (!userId) {
+      if (!Number.isSafeInteger(userId) || userId < 1) {
         await transaction.rollback();
         return res.status(400).json({ message: 'ID de usuario inválido' });
       }
@@ -609,6 +609,7 @@ class UsersController {
       }
 
       await transaction.commit();
+      notifyLauncherSession(userId);
 
       await req.logAction({
         accion: 'Permisos de usuario actualizados',

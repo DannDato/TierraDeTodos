@@ -49,7 +49,7 @@ class CommunityAdminController {
           {
             model: models.Users,
             as: 'user',
-            attributes: ['id', 'username', 'email']
+            attributes: ['id', 'username']
           }
         ],
         order: [['requestedAt', 'ASC']]
@@ -63,7 +63,6 @@ class CommunityAdminController {
         requestedAt: request.requestedAt,
         reviewedAt: request.reviewedAt,
         username: request.user?.username || null,
-        email: request.user?.email || null,
       }));
 
       await req.logAction({
@@ -84,7 +83,8 @@ class CommunityAdminController {
   async approveRequest(req, res) {
     try {
       const reviewerId = req.user.id;
-      const { requestId } = req.params;
+      const requestId = Number(req.params.requestId);
+      if (!Number.isSafeInteger(requestId) || requestId < 1) return res.status(400).json({ message: 'ID de solicitud inválido.' });
       const community = await getManagedCommunity(reviewerId);
 
       if (!community) {
@@ -168,7 +168,8 @@ class CommunityAdminController {
   async rejectRequest(req, res) {
     try {
       const reviewerId = req.user.id;
-      const { requestId } = req.params;
+      const requestId = Number(req.params.requestId);
+      if (!Number.isSafeInteger(requestId) || requestId < 1) return res.status(400).json({ message: 'ID de solicitud inválido.' });
       const community = await getManagedCommunity(reviewerId);
 
       if (!community) {
@@ -186,7 +187,7 @@ class CommunityAdminController {
         apartado: 'CommunityAdmin',
         userId: reviewerId,
         username: req.user?.username,
-        valor: `communityId=${community.id}; requestId=${request.id}; targetUserId=${request.userId}`,
+        valor: `communityId=${community.id}; requestId=${requestId}`,
         type: 'info'
       });
 
@@ -201,7 +202,7 @@ class CommunityAdminController {
       const leaderId = req.user.id;
       const memberId = Number(req.params.memberId);
 
-      if (!Number.isInteger(memberId) || memberId <= 0) {
+      if (!Number.isSafeInteger(memberId) || memberId <= 0) {
         return res.status(400).json({ message: 'ID de miembro invÃ¡lido.' });
       }
 
@@ -264,6 +265,9 @@ class CommunityAdminController {
       }
       if (description && (typeof description !== 'string' || description.length > 500)) {
         return res.status(400).json({ message: 'DescripciÃ³n demasiado larga (mÃ¡ximo 500 caracteres).' });
+      }
+      if (streamerLink != null && streamerLink !== '' && (typeof streamerLink !== 'string' || streamerLink.length > 255 || !URL.canParse(streamerLink) || !['http:', 'https:'].includes(new URL(streamerLink).protocol) || new URL(streamerLink).username || new URL(streamerLink).password)) {
+        return res.status(400).json({ message: 'El enlace del streamer debe ser una URL HTTP o HTTPS válida.' });
       }
       const bannerValidation = validateBannerFields(bannerFields);
       if (bannerValidation) return res.status(400).json({ message: bannerValidation });

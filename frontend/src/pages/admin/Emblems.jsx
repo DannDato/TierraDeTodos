@@ -76,18 +76,16 @@ function EmblemsAdmin() {
     try {
       setLoading(true);
 
-      const [usersRes, editionsRes, emblemsRes, goalsRes, assignmentsRes] = await Promise.all([
+      const [usersRes, catalogRes, assignmentsRes] = await Promise.all([
         api.get("/system/achievements/users"),
-        api.get("/admin/editions"),
-        api.get("/system/achievements/emblems"),
-        api.get("/system/achievements/goals"),
+        api.get("/system/achievements/assignment-catalog"),
         api.get("/system/achievements/user-emblems"),
       ]);
 
       setUsers(Array.isArray(usersRes.data?.users) ? usersRes.data.users : []);
-      setEditions(Array.isArray(editionsRes.data) ? editionsRes.data : []);
-      setEmblems(Array.isArray(emblemsRes.data?.emblems) ? emblemsRes.data.emblems : []);
-      setGoals(Array.isArray(goalsRes.data?.goals) ? goalsRes.data.goals : []);
+      setEditions(Array.isArray(catalogRes.data?.editions) ? catalogRes.data.editions : []);
+      setEmblems(Array.isArray(catalogRes.data?.emblems) ? catalogRes.data.emblems : []);
+      setGoals(Array.isArray(catalogRes.data?.goals) ? catalogRes.data.goals : []);
       setAssignments(Array.isArray(assignmentsRes.data?.userEmblems) ? assignmentsRes.data.userEmblems : []);
     } catch (error) {
       openAlert({

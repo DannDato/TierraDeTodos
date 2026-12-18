@@ -1,24 +1,10 @@
+import { normalizeSocialLinks, validSystemValue } from '../../../utils/systemSettingValue.js';
+import { isSuperAdmin } from '../../../helpers/adminPermissionScope.js';
 import { models } from '../../../models/index.js';
 
 const ALLOWED_TYPES = new Set(['json', 'string', 'number', 'boolean', 'array']);
 
 const normalizeKey = (value) => String(value || '').trim().toLowerCase();
-
-const sanitizeLinks = (value) => {
-  let parsedValue = value;
-  if (typeof parsedValue === 'string') {
-    try { parsedValue = JSON.parse(parsedValue); } catch { parsedValue = {}; }
-  }
-  const source = parsedValue && typeof parsedValue === 'object' && !Array.isArray(parsedValue) ? parsedValue : {};
-  const keys = ['website', 'youtube', 'discord', 'instagram', 'x', 'twitch'];
-  const links = {};
-
-  for (const key of keys) {
-    links[key] = String(source[key] || '').trim();
-  }
-
-  return links;
-};
 
 class SystemAdminController {
   getSettings = async (req, res) => {
@@ -50,8 +36,8 @@ class SystemAdminController {
   getLinks = async (req, res) => {
     try {
       const row = await models.system.findOne({ where: { key: 'links.social' } });
-      const fallback = sanitizeLinks({});
-      const links = sanitizeLinks(row?.value || fallback);
+      const fallback = normalizeSocialLinks({}, false);
+      const links = normalizeSocialLinks(row?.value || fallback, false);
 
       await req.logAction({
         accion: 'Links administrativos consultados',
@@ -78,7 +64,8 @@ class SystemAdminController {
   updateLinks = async (req, res) => {
     try {
       const payload = req.body?.links;
-      const links = sanitizeLinks(payload);
+      const links = normalizeSocialLinks(payload);
+      if (!links) return res.status(400).json({ message: 'Los enlaces deben ser URL HTTP o HTTPS válidas.' });
 
       const [row] = await models.system.findOrCreate({
         where: { key: 'links.social' },
@@ -95,6 +82,7 @@ class SystemAdminController {
         }
       });
 
+      if (row.editable === false) return res.status(403).json({ message: 'Esta configuración está protegida.' });
       row.value = links;
       row.visibility = 'public';
       row.valueType = 'json';
@@ -126,32 +114,32 @@ class SystemAdminController {
   upsertSetting = async (req, res) => {
     try {
       const key = normalizeKey(req.params.key);
-      if (!key || !/^[a-z0-9._-]+$/.test(key)) {
+      if (!key || key.length > 120 || ['__proto__', 'constructor', 'prototype'].includes(key) || !/^[a-z0-9._-]+$/.test(key)) {
         return res.status(400).json({ message: 'Clave de configuracion invalida.' });
       }
 
-      const name = String(req.body?.name || key).trim();
-      const description = String(req.body?.description || '').trim();
-      const category = String(req.body?.category || 'general').trim().toLowerCase();
-      const valueType = String(req.body?.valueType || 'json').trim().toLowerCase();
-      const visibility = String(req.body?.visibility || 'private').trim().toLowerCase();
-      const editable = req.body?.editable !== false;
-      const active = req.body?.active !== false;
-      const value = req.body?.value;
-
-      if (!name) {
-        return res.status(400).json({ message: 'El nombre es obligatorio.' });
+      const current = await models.system.findOne({ where: { key } });
+      if (current?.editable === false) return res.status(403).json({ message: 'Esta configuración está protegida.' });
+      const body = req.body ?? {};
+      const name = String(body.name ?? current?.name ?? key).trim();
+      const description = String(body.description ?? current?.description ?? '').trim();
+      const category = String(body.category ?? current?.category ?? 'general').trim().toLowerCase();
+      const valueType = String(body.valueType ?? current?.valueType ?? 'json').trim().toLowerCase();
+      const visibility = String(body.visibility ?? current?.visibility ?? 'private').trim().toLowerCase();
+      const editable = body.editable ?? current?.editable ?? true;
+      const active = body.active ?? current?.active ?? true;
+      const value = body.value;
+      if (!name || name.length > 120 || description.length > 255 || !category || category.length > 60 ||
+          !ALLOWED_TYPES.has(valueType) || !['public', 'private'].includes(visibility) ||
+          typeof editable !== 'boolean' || typeof active !== 'boolean' || !validSystemValue(key, valueType, value)) {
+        return res.status(400).json({ message: 'La configuración contiene valores inválidos.' });
       }
-
-      if (!ALLOWED_TYPES.has(valueType)) {
-        return res.status(400).json({ message: 'Tipo de valor no valido.' });
+      if ((key === 'features.auth' && visibility !== 'private') ||
+          (current?.visibility === 'private' && visibility === 'public' && !isSuperAdmin(req.user))) {
+        return res.status(403).json({ message: 'No tienes permiso para cambiar la visibilidad de esta configuración.' });
       }
-
-      if (!['public', 'private'].includes(visibility)) {
-        return res.status(400).json({ message: 'Visibilidad no valida.' });
-      }
-
-      const [row] = await models.system.findOrCreate({
+      const storedValue = key === 'links.social' ? normalizeSocialLinks(value) : value;
+      const [row, created] = await models.system.findOrCreate({
         where: { key },
         defaults: {
           key,
@@ -159,18 +147,22 @@ class SystemAdminController {
           description,
           category,
           valueType,
-          value: value ?? {},
+          value: storedValue,
           visibility,
           editable,
           active,
         }
       });
 
+      if (!created && row.editable === false) return res.status(403).json({ message: 'Esta configuración está protegida.' });
+      if (!created && row.visibility === 'private' && visibility === 'public' && !isSuperAdmin(req.user)) {
+        return res.status(403).json({ message: 'No puedes hacer pública esta configuración.' });
+      }
       row.name = name;
       row.description = description || null;
       row.category = category || 'general';
       row.valueType = valueType;
-      row.value = value ?? {};
+      row.value = storedValue;
       row.visibility = visibility;
       row.editable = editable;
       row.active = active;

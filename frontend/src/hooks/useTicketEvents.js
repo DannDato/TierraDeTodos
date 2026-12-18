@@ -30,6 +30,7 @@ function subscribe(token, listener) {
           }
           return;
         }
+        if (code === 4000) for (const callback of listeners) callback("access-changed");
         retry = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 30_000);
       });
@@ -49,6 +50,17 @@ function subscribe(token, listener) {
   };
 }
 
+export function useAdminAccessEvents() {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    return subscribe(token, event => {
+      if (event === "ready" || event === "access-changed") setRevision(value => value + 1);
+    });
+  }, []);
+  return revision;
+}
 export function useTicketEvents(embedded = false, notificationsOnly = false) {
   const [revision, setRevision] = useState(0);
 

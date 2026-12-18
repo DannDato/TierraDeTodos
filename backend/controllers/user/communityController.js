@@ -81,6 +81,7 @@ class CommunityController {
       const include = [{
         model: models.Users,
         as: 'leader',
+        attributes: ['id', 'username', 'displayName', 'role'],
         include: [
           { model: models.streamer, as: 'streamer' },
           { model: models.user_profile_images, as: 'profileImages' }
@@ -177,6 +178,7 @@ class CommunityController {
           {
             model: models.Users,
             as: 'leader',
+            attributes: ['id', 'username', 'displayName', 'role'],
             include: [
               {
                 model: models.streamer,
@@ -286,7 +288,7 @@ class CommunityController {
       const userId = req.user.id;
       const communityId = Number(req.params.id);
 
-      if (!Number.isInteger(communityId) || communityId <= 0) {
+      if (!Number.isSafeInteger(communityId) || communityId <= 0) {
         return res.status(400).json({ message: 'ID de comunidad invÃ¡lido.' });
       }
 
@@ -325,7 +327,7 @@ class CommunityController {
       const userId = req.user.id;
       const communityId = Number(req.params.id);
 
-      if (!Number.isInteger(communityId) || communityId <= 0) {
+      if (!Number.isSafeInteger(communityId) || communityId <= 0) {
         return res.status(400).json({ message: 'ID de comunidad invÃ¡lido.' });
       }
 
@@ -363,7 +365,7 @@ class CommunityController {
       const userId = req.user.id;
       const requestId = Number(req.params.requestId);
 
-      if (!Number.isInteger(requestId) || requestId <= 0) {
+      if (!Number.isSafeInteger(requestId) || requestId <= 0) {
         return res.status(400).json({ message: 'ID de solicitud invÃ¡lido.' });
       }
 

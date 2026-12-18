@@ -1,3 +1,4 @@
+import NewsListCard from "../../components/user/NewsListCard";
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Play,
@@ -99,6 +100,9 @@ function Start() {
   });
 
   const [news, setNews] = useState([]);
+  const [newsTypeColors, setNewsTypeColors] = useState({});
+  const [pendingNewsLike, setPendingNewsLike] = useState(null);
+  const [newsLikeError, setNewsLikeError] = useState("");
   const [socialLinks, setSocialLinks] = useState({ discord: "" });
   const [loadingNews, setLoadingNews] = useState(true);
   const [progressSummary, setProgressSummary] = useState({
@@ -121,6 +125,7 @@ function Start() {
         const newsData = newsResponse.status === "fulfilled" ? newsResponse.value?.data : null;
         const payload = Array.isArray(newsData) ? newsData : newsData?.news;
         setNews(Array.isArray(payload) ? payload : []);
+        setNewsTypeColors(Object.fromEntries((newsData?.types || []).map(type => [String(type.key || type.name).toUpperCase(), type.color])));
 
         if (progressResponse.status === "fulfilled") {
           const summary = progressResponse.value?.data?.summary || {};
@@ -167,6 +172,8 @@ function Start() {
         title: item?.title || "Sin titulo",
         date: dateLabel,
         excerpt: item?.description || item?.excerpt || "",
+        likesCount: Number(item?.likesCount || 0),
+        likedByCurrentUser: Boolean(item?.likedByCurrentUser),
         image: item?.image || item?.cover || tdtNewsImage,
         fechaRaw: item?.fecha || item?.createdAt || null,
       };
@@ -179,6 +186,7 @@ function Start() {
     });
 
   const featuredNews = normalizedNews[0] || null;
+  const secondNews = normalizedNews[1] || null;
 
 const initialChatMessages = [
   { id: 1, channel: "In Game", username: "Steve", usernameClass: "text-cyan-400", message: "alguien vio mi diamante?" },
@@ -238,6 +246,22 @@ const initialChatMessages = [
         return { wrapper: 'bg-blue-500/15 text-blue-800', icon: <Info size={20} className="text-blue-600" /> };
     }
   };
+
+  async function handleSecondNewsLike(_event, article) {
+    if (pendingNewsLike !== null) return;
+    setPendingNewsLike(article.id);
+    setNewsLikeError("");
+    try {
+      const { data } = await api.post(`/user/news/${article.id}/likes`, {});
+      setNews(previous => previous.map(item => item.id === article.id
+        ? { ...item, likesCount: data.likesCount, likedByCurrentUser: Boolean(data.liked) }
+        : item));
+    } catch (error) {
+      setNewsLikeError(error.response?.data?.message || "No se pudo actualizar el like.");
+    } finally {
+      setPendingNewsLike(null);
+    }
+  }
 
   const goToNewsDetail = (id) => {
     navigate(`/news?open=${encodeURIComponent(String(id))}`);
@@ -431,52 +455,65 @@ const initialChatMessages = [
         </div>
         {/* CONTENIDO PRINCIPAL*/}
         <div className="grid grid-cols-1 md:grid-cols-3 pt-4">
-          <div className="col-span-2 flex flex-col gap-6 p-8 max-h-120 box-main cursor-pointer   ">
-            <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-[var(--ins-text-white)]">
+          <div className="min-w-0 md:col-span-2 flex flex-col gap-3 p-4 sm:p-6 box-main">
+            <h2 className="text-xl font-bold mb-1 flex items-center gap-2 text-[var(--ins-text-white)]">
               <Newspaper size={24} style={{ color: "var(--secondary-color)" }}/>
               Ultima noticia destacada
             </h2>
-            {featuredNews && (
-              <div
-                className="relative h-80 w-full rounded-3xl overflow-hidden cursor-pointer box-main group focus:outline-none focus:ring-2 focus:ring-[var(--secondary-color)]/60"
-                onClick={() => goToNewsDetail(featuredNews.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    goToNewsDetail(featuredNews.id);
-                  }
-                }}
-                role="button"
-                tabIndex={0}
-              >
-                <img
-                  src={featuredNews.image}
-                  alt={featuredNews.title}
-                  className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
+            <div className={`grid min-w-0 grid-cols-1 items-stretch gap-3 lg:flex-1 ${secondNews ? "lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" : ""}`}>
+              {featuredNews && (
+                <div
+                  className="relative h-52 lg:h-auto lg:min-h-60 w-full rounded-3xl overflow-hidden cursor-pointer box-main group focus:outline-none focus:ring-2 focus:ring-[var(--secondary-color)]/60"
+                  onClick={() => goToNewsDetail(featuredNews.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      goToNewsDetail(featuredNews.id);
+                    }
+                  }}
+                  role="button"
+                  tabIndex={0}
+                >
+                  <img
+                    src={featuredNews.image}
+                    alt={featuredNews.title}
+                    className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
 
-                <div className="absolute bottom-0 left-0 p-8 w-full">
-                  <span className={`inline-block px-3 py-1 text-[10px] font-black uppercase tracking-wider text-white rounded-3xl mb-3 ${getBadgeColor(featuredNews.type)}`}>
-                    {featuredNews.type}
-                  </span>
-                  <h2 className="text-3xl font-extrabold text-white mb-2 drop-shadow-lg leading-tight">
-                    {featuredNews.title}
-                  </h2>
-                  <p className="text-gray-200 text-sm max-w-xl drop-shadow-md line-clamp-3">
-                    {featuredNews.excerpt}
-                  </p>
+                  <div className="absolute bottom-0 left-0 p-5 w-full">
+                    <span className={`inline-block px-3 py-1 text-[10px] font-black uppercase tracking-wider text-white rounded-3xl mb-3 ${getBadgeColor(featuredNews.type)}`}>
+                      {featuredNews.type}
+                    </span>
+                    <h2 className="text-xl sm:text-2xl font-extrabold text-white mb-1 drop-shadow-lg leading-tight line-clamp-2">
+                      {featuredNews.title}
+                    </h2>
+                    <p className="text-gray-200 text-sm max-w-xl drop-shadow-md line-clamp-2">
+                      {featuredNews.excerpt}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            )}
-            {!featuredNews && (
-              <div className="h-80 w-full rounded-3xl border border-white/10 bg-black/15 flex items-center justify-center text-sm text-[var(--ins-text-gray)]">
-                No hay noticias destacadas por ahora.
-              </div>
-            )}
+              )}
+              {secondNews && (
+                <NewsListCard
+                  article={{ ...secondNews, description: secondNews.excerpt, dateLabel: secondNews.date }}
+                  badgeColor={newsTypeColors[secondNews.type] || "#f59e0b"}
+                  liked={secondNews.likedByCurrentUser}
+                  pending={pendingNewsLike === secondNews.id}
+                  onOpen={article => goToNewsDetail(article.id)}
+                  onLike={handleSecondNewsLike}
+                />
+              )}
+              {!featuredNews && (
+                <div className="h-52 lg:h-auto lg:min-h-60 w-full rounded-3xl border border-white/10 bg-black/15 flex items-center justify-center text-sm text-[var(--ins-text-gray)]">
+                  No hay noticias destacadas por ahora.
+                </div>
+              )}
+            </div>
+            {newsLikeError && <p role="alert" className="text-sm text-[var(--cancel-color)]">{newsLikeError}</p>}
           </div>
 
-          <div className="lg:col-span-1 flex flex-col gap-6 mt-4 md:mt-0 md:ml-4">
+          <div className="min-w-0 md:col-span-1 flex flex-col gap-6 mt-4 md:mt-0 md:ml-4">
             <div className="box-main cursor-pointer p-6 md:min-h-[30rem] flex flex-col items-center relative overflow-hidden gap-5">
               <div className="w-full relative z-10 hidden md:block">
                 <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-[var(--ins-text-white)] justify-center">

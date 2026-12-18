@@ -16,6 +16,8 @@ function AlertModal({
   onConfirm,
   cancelText = "Cancelar",
   confirmText = "Aceptar",
+  confirmDisabled = false,
+  children,
   className = "",
 }) {
   const [shouldRender, setShouldRender] = useState(isOpen);
@@ -120,6 +122,7 @@ function AlertModal({
 
         <p className="mb-6 text-[var(--ins-text-white)]/90 leading-relaxed">{message}</p>
 
+        {children && <div className="mb-5 text-left">{children}</div>}
         <div className="flex justify-center gap-2 border-t border-white/10 pt-4">
           <button
             onClick={onClose}
@@ -130,8 +133,9 @@ function AlertModal({
           </button>
           <button
             onClick={handleConfirm}
+            disabled={confirmDisabled}
             type="button"
-            className={`min-w-28 rounded-2xl border bg-transparent px-4 py-2 text-sm font-semibold tracking-wide transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-white/25 ${current.actionClass}`}
+            className={`min-w-28 rounded-2xl border bg-transparent px-4 py-2 text-sm font-semibold tracking-wide transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-white/25 disabled:opacity-40 disabled:cursor-not-allowed ${current.actionClass}`}
           >
             {confirmText}
           </button>

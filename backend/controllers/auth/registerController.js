@@ -29,23 +29,20 @@ class RegisterController {
     };
 
   register = async (req, res) => {
-    const { email, password, username } = req.body;
+    const { email, password, username } = req.body ?? {};
     let transaction = null;
 
     try {
-        const actualEdition = await getActualEdition();
-        if (!actualEdition) { return res.status(409).json({ message: 'No hay inscripciones activas en este momento' }); }
-
-        if (!email || !password || !username) {
+        if (typeof email !== 'string' || typeof password !== 'string' || typeof username !== 'string' || !email || !password || !username) {
             return res.status(400).json({ message: 'Datos incompletos' });
         }
 
-        const emailStr = String(email).trim();
-        const usernameStr = String(username).trim();
-        const passwordStr = String(password);
+        const emailStr = email.trim().toLowerCase();
+        const usernameStr = username.trim();
+        const passwordStr = password;
 
         const emailRegex = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{1,63}$/;
-        if (!emailRegex.test(emailStr)) {
+        if (emailStr.length > 254 || !emailRegex.test(emailStr)) {
             return res.status(400).json({ message: 'Formato de email inválido' });
         }
 
@@ -56,15 +53,18 @@ class RegisterController {
             return res.status(400).json({ message: 'El nombre de usuario solo puede contener letras, números, guiones bajos, puntos y guiones' });
         }
 
-        if (passwordStr.length < 8 || passwordStr.length > 128) {
-            return res.status(400).json({ message: 'La contraseña debe tener entre 8 y 128 caracteres' });
+        if (passwordStr.length < 8 || Buffer.byteLength(passwordStr) > 72) {
+            return res.status(400).json({ message: 'La contraseña debe tener entre 8 caracteres y hasta 72 bytes' });
         }
+
+        const actualEdition = await getActualEdition();
+        if (!actualEdition) { return res.status(409).json({ message: 'No hay inscripciones activas en este momento' }); }
 
         transaction = await db.transaction();
 
         const existingUser = await models.Users.findOne({
             where: {
-                [Op.or]: [{ email }, { username }]
+                [Op.or]: [{ email: emailStr }, { username: usernameStr }]
             },
             transaction
         });
@@ -74,11 +74,11 @@ class RegisterController {
             return res.status(400).json({ message: 'El usuario ya existe' });
         }
 
-        const hashedPassword = await bcrypt.hash(password, 10);
+        const hashedPassword = await bcrypt.hash(passwordStr, 10);
 
         const newUser = await models.Users.create({
-            email,
-            username,
+            email: emailStr,
+            username: usernameStr,
             password: hashedPassword,
             role: "USER"
         }, { transaction });

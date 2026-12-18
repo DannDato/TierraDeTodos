@@ -43,7 +43,9 @@ class NotificationsController {
 
   updateState = async (req, res, updates, action) => {
     try {
-      const row = await models.UserNotifications.findOne({ where: { id: req.params.id, userId: req.user.id } });
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ message: 'ID de notificación inválido' });
+      const row = await models.UserNotifications.findOne({ where: { id, userId: req.user.id } });
       if (!row) return res.status(404).json({ message: 'Notificación no encontrada' });
       await row.update(updates);
       await req.logAction({ accion: action, apartado: 'Notifications', userId: req.user.id, username: req.user.username, valor: `userNotificationId=${row.id}`, type: 'info' });

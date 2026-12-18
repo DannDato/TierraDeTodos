@@ -19,13 +19,13 @@ router.post('/community/:id/join', verifyToken, requireActiveAccount, communityC
 router.post('/community/:id/leave', verifyToken, requireActiveAccount, communityController.leave);
 router.get('/community/requests', verifyToken, communityController.getRequests);
 router.delete('/community/requests/:requestId', verifyToken, requireActiveAccount, communityController.cancelRequest);
-router.get('/community/members', verifyToken, communityController.getMembers);
+router.get('/community/members', verifyToken, requireActiveAccount, checkPermissions(['community.manage']), communityController.getMembers);
 
 // Rutas exclusivas para usuarios con permiso community.manage
 router.post('/communities', verifyToken, requireActiveAccount, checkPermissions(['community.manage']), communityAdminController.create);
 router.post('/communities/logo', verifyToken, requireActiveAccount, checkPermissions(['community.manage']), uploadsCheck({ type: 'image', field: 'logo', maxSizeMb: 5 }), communityAdminController.uploadCommunityLogo);
 router.post('/communities/emblem', verifyToken, requireActiveAccount, checkPermissions(['community.manage']), uploadsCheck({ type: 'image', field: 'emblem', maxSizeMb: 5, allowedMimes: ['image/png'] }), communityAdminController.uploadCommunityEmblem);
-router.get('/community/manage/requests', verifyToken, checkPermissions(['community.manage']), communityAdminController.getManageRequests);
+router.get('/community/manage/requests', verifyToken, requireActiveAccount, checkPermissions(['community.manage']), communityAdminController.getManageRequests);
 router.patch('/community/requests/:requestId/approve', verifyToken, requireActiveAccount, checkPermissions(['community.manage']), communityAdminController.approveRequest);
 router.patch('/community/requests/:requestId/reject', verifyToken, requireActiveAccount, checkPermissions(['community.manage']), communityAdminController.rejectRequest);
 router.delete('/community/members/:memberId', verifyToken, requireActiveAccount, checkPermissions(['community.manage']), communityAdminController.removeMember);

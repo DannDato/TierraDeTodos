@@ -16,7 +16,7 @@ const normalizeNullableText = (value) => {
 
 const parseNumber = (value) => {
   const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 };
 
 const parseDate = (value) => {
@@ -85,6 +85,20 @@ class AchievementsController {
     }
   };
 
+  getAssignmentCatalog = async (req, res) => {
+    try {
+      const [editions, emblems, goals] = await Promise.all([
+        models.Edition.findAll({ attributes: ['id', 'name', 'number'], order: [['number', 'DESC']] }),
+        models.emblems.findAll({ attributes: ['id', 'editionId', 'name', 'rarity'], order: [['name', 'ASC']] }),
+        models.goals.findAll({ attributes: ['id', 'editionId', 'emblemId', 'title'], order: [['title', 'ASC']] }),
+      ]);
+      res.set('Cache-Control', 'private, no-store');
+      return res.json({ editions, emblems, goals });
+    } catch (error) {
+      return handleError(res, req, error, 'Error al consultar el catálogo de asignación de emblemas');
+    }
+  };
+
   getAssignableUsers = async (req, res) => {
     try {
       const q = normalizeText(req.query?.q).toLowerCase();
@@ -123,6 +137,10 @@ class AchievementsController {
     try {
       const userId = parseNumber(req.query?.userId);
       const editionId = parseNumber(req.query?.editionId);
+
+      if ((req.query?.userId !== undefined && !userId) || (req.query?.editionId !== undefined && !editionId)) {
+        return res.status(400).json({ message: 'Filtro de usuario o edición inválido' });
+      }
 
       const where = {};
       if (userId) where.userId = userId;

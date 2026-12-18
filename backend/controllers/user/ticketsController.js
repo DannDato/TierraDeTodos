@@ -168,7 +168,13 @@ class TicketsController {
           `SELECT DISTINCT up.userId
            FROM user_permissions up
            INNER JOIN Permissions p ON p.key = up.permission AND p.active = 1
-           WHERE up.permission = :permission`,
+           INNER JOIN Users u ON u.id = up.userId AND u.account = 'ACTIVE'
+           WHERE up.permission = :permission
+           AND EXISTS (
+             SELECT 1 FROM user_permissions menu
+             INNER JOIN Permissions mp ON mp.key = menu.permission AND mp.active = 1
+             WHERE menu.userId = up.userId AND menu.permission = 'menu.reports'
+           )`,
           { replacements: { permission: 'tickets.manage' }, type: QueryTypes.SELECT, transaction }
         );
 
@@ -212,7 +218,7 @@ class TicketsController {
       const userId   = req.user.id;
       const ticketId = Number(req.params.id);
 
-      if (!ticketId) return res.status(400).json({ message: 'ID invÃ¡lido' });
+      if (!Number.isSafeInteger(ticketId) || ticketId < 1) return res.status(400).json({ message: 'ID invÃ¡lido' });
 
       const ticket = await models.tickets.findOne({
         where: { id: ticketId, userId }
@@ -258,7 +264,7 @@ class TicketsController {
       const userId   = req.user.id;
       const ticketId = Number(req.params.id);
 
-      if (!ticketId) return res.status(400).json({ message: 'ID invÃ¡lido' });
+      if (!Number.isSafeInteger(ticketId) || ticketId < 1) return res.status(400).json({ message: 'ID invÃ¡lido' });
 
       const message = normalizeText(req.body?.message);
       if (!message) return res.status(400).json({ message: 'El mensaje no puede estar vacÃ­o' });

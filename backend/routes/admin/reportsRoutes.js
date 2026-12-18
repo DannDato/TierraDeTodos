@@ -1,3 +1,4 @@
+import { requireAdminAccess } from '../../middlewares/adminAccess.js';
 import express from 'express';
 
 import { ctrlAdminReports } from '../../controllers/admin/reportsController.js';
@@ -5,10 +6,7 @@ import { verifyToken } from '../../middlewares/verifyToken.js';
 import { checkPermissions } from '../../middlewares/checkPermissions.js';
 
 const router = express.Router();
-router.use('/reports/tickets', verifyToken, (req, res, next) => {
-  if (req.user.account !== 'ACTIVE') return res.status(403).json({ message: 'Tu cuenta debe estar activa para administrar tickets.' });
-  return next();
-});
+router.use('/reports/tickets', verifyToken, requireAdminAccess('reports'));
 
 router.get('/reports/tickets', checkPermissions(['tickets.view', 'tickets.manage', 'tickets.police']), ctrlAdminReports.getTickets);
 router.get('/reports/tickets/:id/messages', checkPermissions(['tickets.view', 'tickets.manage', 'tickets.police']), ctrlAdminReports.getMessages);

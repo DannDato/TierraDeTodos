@@ -29,33 +29,21 @@ import GameVersionsManagerView from "../../components/admin/gestion/GameVersions
 import GameModsManagerView from "../../components/admin/gestion/GameModsManagerView";
 import LauncherManagerView from "../../components/admin/gestion/LauncherManagerView";
 import LoadingOverlay from "../../components/shared/LoadingOverlay";
-import api from "../../api/axios";
+import { useAdminAccess } from "../../components/shared/AdminRoute";
 
 
 function Gestion() {
   const currentUser = { username:localStorage.getItem("username"), role: localStorage.getItem("role") };
-  const [activeSection, setActiveSection] = useState("editions");
+  const [selectedSection, setSelectedSection] = useState("editions");
+  const access = useAdminAccess();
+  const allowedSections = new Set(access?.managementSections ?? []);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sectionLoading, setSectionLoading] = useState(true);
-  const [permissions, setPermissions] = useState([]);
   const sidebarRef = useRef(null);
 
   useEffect(() => {
     const timer = setTimeout(() => setSectionLoading(false), 220);
     return () => clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
-    const loadPermissions = async () => {
-      try {
-        const { data } = await api.get("/system/menu");
-        setPermissions(Array.isArray(data?.permissions) ? data.permissions : []);
-      } catch (_error) {
-        setPermissions([]);
-      }
-    };
-
-    loadPermissions();
   }, []);
 
   useEffect(() => {
@@ -73,23 +61,19 @@ function Gestion() {
       setSectionLoading(true);
       setTimeout(() => setSectionLoading(false), 180);
     }
-    setActiveSection(id);
+    if (allowedSections.has(id)) setSelectedSection(id);
     setSidebarOpen(false);
   };
 
-  const canManageGameVersions = permissions.includes("system_information.gest");
-  const canManageCommands = permissions.includes("Commands.manage") || permissions.includes("commands.manage");
-  const canAdminCommunities = permissions.includes("Communities.admin");
-
   const menuCategories = [
-    ...(canManageGameVersions ? [{
+    {
       title: "Versión",
       items: [
         { id: "gameVersions", label: "Publicación", icon: <Database size={18} /> },
         { id: "gameMods", label: "Mods", icon: <Package size={18} /> },
         { id: "launcher", label: "Launcher", icon: <Download size={18} /> },
       ],
-    }] : []),
+    },
     {
       title: "Base",
       items: [
@@ -97,8 +81,8 @@ function Gestion() {
         { id: "achievements", label: "Insignias y Logros", icon: <Award size={18} /> },
         { id: "ticketCatalogs", label: "Catálogos de Tickets", icon: <Database size={18} /> },
         { id: "newsTypes", label: "Tipos de Noticias",   icon: <Activity size={18} /> },
-        ...(canManageCommands ? [{ id: "commands", label: "Comandos del Juego", icon: <Database size={18} /> }] : []),
-        ...(canAdminCommunities ? [{ id: "communities", label: "Comunidades", icon: <ShieldCheck size={18} /> }] : []),
+        { id: "commands", label: "Comandos del Juego", icon: <Database size={18} /> },
+        { id: "communities", label: "Comunidades", icon: <ShieldCheck size={18} /> },
       ]
     },
     {
@@ -123,7 +107,12 @@ function Gestion() {
         { id: "menu", label: "Menú", icon: <Menu size={18} /> },
       ]
     }
-  ];
+  ].map(category => ({
+    ...category,
+    items: category.items.filter(item => allowedSections.has(item.id)),
+  })).filter(category => category.items.length > 0);
+
+  const activeSection = allowedSections.has(selectedSection) ? selectedSection : menuCategories[0]?.items[0]?.id;
 
   return (
     <section className="min-h-screen h-screen py-15 flex items-start justify-center pb-24">
@@ -224,15 +213,15 @@ function Gestion() {
             {/* ÁREA DE CONTENIDO DINÁMICO */}
             <div className="flex-1 bg-black/10 border border-white/10 rounded-[2rem] flex flex-col relative min-w-0">
             <div className="p-8">
-              {activeSection === "gameVersions" && canManageGameVersions && <GameVersionsManagerView />}
-              {activeSection === "launcher" && canManageGameVersions && <LauncherManagerView />}
-              {activeSection === "gameMods" && canManageGameVersions && <GameModsManagerView />}
+              {activeSection === "gameVersions" && <GameVersionsManagerView />}
+              {activeSection === "launcher" && <LauncherManagerView />}
+              {activeSection === "gameMods" && <GameModsManagerView />}
               {activeSection === "editions" && <EditionsManagerView />}
                 {activeSection === "achievements" && <AchievementsManagerView />}
                 {activeSection === "ticketCatalogs" && <TicketCatalogManagerView />}
                 {activeSection === "newsTypes" && <NewsTypesManagerView />}
-                {activeSection === "commands" && canManageCommands && <CommandsManager />}
-                {activeSection === "communities" && canAdminCommunities && <CommunitiesManagerView />}
+                {activeSection === "commands" && <CommandsManager />}
+                {activeSection === "communities" && <CommunitiesManagerView />}
                 {activeSection === "roles" && <RolesManagerView />}
                 {activeSection === "status" && <StatusManagerView />}
                 {activeSection === "permissions" && <PermissionsManagerView />}

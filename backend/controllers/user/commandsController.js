@@ -1,20 +1,6 @@
+import { parseCommandPermissions } from '../../utils/commandPermissions.js';
 import { models } from '../../models/index.js';
 import handleError from '../../handlers/handleError.js';
-
-const safeParsePermissions = (rawValue) => {
-  if (!rawValue) return [];
-  if (Array.isArray(rawValue)) {
-    return rawValue.map((value) => String(value || '').trim()).filter(Boolean);
-  }
-
-  try {
-    const parsed = JSON.parse(String(rawValue));
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map((value) => String(value || '').trim()).filter(Boolean);
-  } catch (_error) {
-    return [];
-  }
-};
 
 class CommandsController {
   getUserCommands = async (req, res) => {
@@ -30,8 +16,8 @@ class CommandsController {
       const commands = rows
         .map((row) => {
           const plain = row.toJSON();
-          const requiredPermissions = safeParsePermissions(plain.permissions);
-          const canUse = requiredPermissions.length === 0 || requiredPermissions.some((key) => permissionSet.has(key));
+          const requiredPermissions = parseCommandPermissions(plain.permissions);
+          const canUse = requiredPermissions !== null && (requiredPermissions.length === 0 || requiredPermissions.some((key) => permissionSet.has(key)));
 
           return {
             id: plain.id,

@@ -1,3 +1,4 @@
+import { notifyLauncherSession } from '../../../helpers/launcherSessions.js';
 import { isSuperAdmin } from '../../../helpers/adminPermissionScope.js';
 import { db, models } from '../../../models/index.js';
 import handleError from '../../../handlers/handleError.js';
@@ -62,6 +63,11 @@ class PermissionsController {
         return res.status(409).json({ message: 'Ya existe un permiso con ese key' });
       }
 
+      if (await models.UserPermissions.count({ where: { permission: normalizedKey }, transaction }) ||
+          await models.PresetPermissions.count({ where: { permissionKey: normalizedKey }, transaction })) {
+        await transaction.rollback();
+        return res.status(409).json({ message: 'La clave tiene asignaciones existentes sin catálogo y debe revisarse antes de recrearla.' });
+      }
       const createdPermission = await models.Permissions.create(
         {
           key: normalizedKey,
@@ -134,6 +140,7 @@ class PermissionsController {
 
       const oldKey = permissionRecord.key;
       const keyChanged = oldKey !== nextKey;
+      const accessChanged = keyChanged || nextActive !== permissionRecord.active;
 
       if (req.user.account !== 'ACTIVE' || ((keyChanged || nextActive !== permissionRecord.active) && !isSuperAdmin(req.user))) {
         await transaction.rollback();
@@ -148,6 +155,9 @@ class PermissionsController {
         }
       }
 
+      const affectedUsers = accessChanged ? await models.UserPermissions.findAll({
+        attributes: ['userId'], where: { permission: oldKey }, transaction,
+      }) : [];
       permissionRecord.key = nextKey;
       permissionRecord.name = nextName;
       permissionRecord.description = nextDescription || null;
@@ -167,6 +177,7 @@ class PermissionsController {
       }
 
       await transaction.commit();
+      for (const user of affectedUsers) notifyLauncherSession(user.userId);
 
       await req.logAction({
         accion: 'Permiso actualizado',
@@ -216,6 +227,10 @@ class PermissionsController {
         return res.status(400).json({ message: 'No se puede eliminar: hay usuarios usando este permiso' });
       }
 
+      if (!isSuperAdmin(req.user) && await models.PresetPermissions.count({ where: { permissionKey: permissionRecord.key }, transaction })) {
+        await transaction.rollback();
+        return res.status(403).json({ message: 'Solo un superadministrador puede eliminar permisos utilizados en presets de roles.' });
+      }
       await models.PresetPermissions.destroy({
         where: { permissionKey: permissionRecord.key },
         transaction

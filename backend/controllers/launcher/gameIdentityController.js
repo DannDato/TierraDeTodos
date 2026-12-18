@@ -23,7 +23,7 @@ export async function assignGameIdentity(req, res, next) {
         return { status: 403, body: { message: 'Tu cuenta debe estar activa para iniciar Minecraft.' } };
       }
       const session = await models.Sessions.findByPk(req.session.id, { transaction });
-      if (!session || session.revoked || session.expiresAt <= new Date()) {
+      if (!session || Number(session.userId) !== Number(user.id) || session.revoked || session.expiresAt <= new Date()) {
         return { status: 401, body: { message: 'Sesión inválida o revocada.' } };
       }
 

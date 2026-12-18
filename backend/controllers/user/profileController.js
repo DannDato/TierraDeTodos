@@ -175,8 +175,8 @@ class ProfileController {
     requestUsernameChange = async (req, res) => {
         try {
             const userId = req.user.id;
-            const { newUsername } = req.body;
-            if (!newUsername || typeof newUsername !== 'string') {
+            const newUsername = typeof req.body?.newUsername === 'string' ? req.body.newUsername.trim() : '';
+            if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(newUsername)) {
                 return res.status(400).json({ message: 'Usuario invÃ¡lido' });
             }
             // Verifica que no exista ya ese username
@@ -385,9 +385,9 @@ class ProfileController {
     revokeDevice = async (req, res) => {
         try {
             const userId = req.user.id;
-            const deviceId = parseInt(req.params.id, 10);
+            const deviceId = Number(req.params.id);
 
-            if (!deviceId || Number.isNaN(deviceId)) {
+            if (!Number.isSafeInteger(deviceId) || deviceId < 1) {
                 return res.status(400).json({ message: 'ID de dispositivo inválido' });
             }
 

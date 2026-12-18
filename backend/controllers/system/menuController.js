@@ -1,23 +1,19 @@
+import { getAdminAccess } from '../../middlewares/adminAccess.js';
 import { models } from '../../models/index.js';
 import handleError from '../../handlers/handleError.js';
 
-const normalizePermissions = (requiredPermissions) => {
-  if (!requiredPermissions) return [];
-
-  if (Array.isArray(requiredPermissions)) return requiredPermissions;
-
-  if (typeof requiredPermissions === 'string') {
-    try {
-      const parsed = JSON.parse(requiredPermissions);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
+const normalizePermissions = (value) => {
+  let parsed = value;
+  if (typeof parsed === 'string') {
+    try { parsed = JSON.parse(parsed); } catch { return null; }
   }
-
-  return [];
+  if (!Array.isArray(parsed) || parsed.some(key => typeof key !== 'string' || !key.trim())) return null;
+  return [...new Set(parsed.map(key => key.trim()))];
 };
 
+const isInternalPath = path => typeof path === 'string' && path.length <= 255 &&
+  path.startsWith('/') && !path.startsWith('//') && !/[\\\u0000-\u001f\u007f]/.test(path) &&
+  URL.parse(path, 'https://tdt.invalid')?.origin === 'https://tdt.invalid';
 class MenuController {
   getAdminMenu = async (req, res) => {
     try {
@@ -29,10 +25,7 @@ class MenuController {
   };
 
   normalizeAdminPayload = (body = {}, current = {}) => {
-    let permissions = body.required_permissions ?? current.required_permissions ?? [];
-    if (typeof permissions === 'string') {
-      try { permissions = JSON.parse(permissions); } catch { permissions = permissions.split(',').map((item) => item.trim()).filter(Boolean); }
-    }
+    const permissions = normalizePermissions(body.required_permissions ?? current.required_permissions ?? []);
     return {
       key: String(body.key ?? current.key ?? '').trim(),
       name: String(body.name ?? current.name ?? '').trim(),
@@ -43,7 +36,7 @@ class MenuController {
       orderIndex: Number(body.orderIndex ?? current.orderIndex ?? 0),
       basic: body.basic !== undefined ? (body.basic === true || body.basic === 'true' ? 'TRUE' : 'FALSE') : (current.basic || 'FALSE'),
       menuGroup: body.menuGroup ?? current.menuGroup ?? 'user',
-      required_permissions: Array.isArray(permissions) ? permissions.map((item) => String(item).trim()).filter(Boolean) : [],
+      required_permissions: permissions,
       active: body.active !== undefined ? body.active === true || body.active === 'true' : current.active !== false,
     };
   };
@@ -55,7 +48,8 @@ class MenuController {
     if (!['user', 'admin'].includes(payload.menuGroup)) return 'Grupo de menú inválido';
     if (!['TRUE', 'FALSE'].includes(payload.basic)) return 'Valor basic inválido';
     if (!Number.isInteger(payload.orderIndex) || payload.orderIndex < 0) return 'El orden debe ser un entero positivo';
-    if (!payload.path.startsWith('/')) return 'La ruta debe comenzar con /';
+    if (!isInternalPath(payload.path)) return 'La ruta debe apuntar a una página interna.';
+    if (!payload.required_permissions || (payload.menuGroup === 'admin' && !payload.required_permissions.length)) return 'Indica permisos válidos para el elemento administrativo.';
     return null;
   };
 
@@ -100,7 +94,9 @@ class MenuController {
   getUserMenu = async (req, res) => {
   try {
     const userPermissions = req.user && req.user.permissions ? req.user.permissions : [];
-    const isActive = req.user.account != 'INACTIVE' && req.user.account != 'BANNED';
+    const isActive = req.user.account === 'ACTIVE';
+    const adminAccess = getAdminAccess(req.user);
+    const protectedPaths = { '/users': 'users', '/reports': 'reports', '/gestion': 'gestion', '/emblems-admin': 'emblems' };
 
     let menuRows = [];
     if(isActive){
@@ -120,10 +116,15 @@ class MenuController {
     const menuItems = menuRows
       .map((row) => {
         const item = row.toJSON();
+        if (!isInternalPath(item.path)) return null;
+        const path = item.path.split(/[?#]/)[0].replace(/\/+$/, '').toLowerCase();
+        const protectedArea = protectedPaths[path];
+        if (protectedArea && !adminAccess.routes[protectedArea]) return null;
         const requiredPermissions = item.path === '/users'
           ? ['menu.userscontrol']
           : normalizePermissions(item.required_permissions);
 
+        if (!requiredPermissions || (item.menuGroup === 'admin' && !requiredPermissions.length && !protectedArea)) return null;
         const allowed = requiredPermissions.length === 0
           ? true
           : requiredPermissions.some((permission) => userPermissions.includes(permission));
@@ -152,9 +153,11 @@ class MenuController {
     //   type: 'info'
     // });
 
+    res.set('Cache-Control', 'private, no-store');
     return res.status(200).json({
       menuItems,
-      permissions: userPermissions
+      permissions: userPermissions,
+      adminAccess
     });
   } catch (error) {
     await req.logAction({

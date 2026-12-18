@@ -6,6 +6,13 @@ import { verifyToken } from '../../middlewares/verifyToken.js';
 
 const router = express.Router();
 
+const requireStreamer = (req, res, next) => {
+  if (req.user?.account !== 'ACTIVE' || req.user?.role !== 'STREAMER') {
+    return res.status(403).json({ message: 'No autorizado para gestionar un perfil de streamer.' });
+  }
+  return next();
+};
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -35,7 +42,7 @@ const uploadStreamerImageOptional = (req, res, next) => {
   });
 };
 
-router.get('/streamer', verifyToken, ctrlStreamer.getMyStreamer);
-router.put('/streamer', verifyToken, uploadStreamerImageOptional, ctrlStreamer.upsertMyStreamer);
+router.get('/streamer', verifyToken, requireStreamer, ctrlStreamer.getMyStreamer);
+router.put('/streamer', verifyToken, requireStreamer, uploadStreamerImageOptional, ctrlStreamer.upsertMyStreamer);
 
 export default router;

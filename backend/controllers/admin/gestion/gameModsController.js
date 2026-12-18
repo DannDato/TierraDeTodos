@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { unlink } from 'node:fs/promises';
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { officialModDownload } from '../../../utils/officialModDownload.js';
-import { models } from '../../../models/index.js';
+import { db, models } from '../../../models/index.js';
 import { gameModsPrefix } from '../../../models/gameMods.model.js';
 import { createR2Client, resolveForgeUrl } from './gameVersionsController.js';
 import { latestGamePublication } from '../../launcher/gameVersionsController.js';
@@ -145,7 +145,33 @@ export async function setModAvailability(req, res) {
 
 export async function retireMod(req, res) {
   if (!uuid.test(req.params.id)) return res.status(400).json({ message: 'Identificador de mod inválido.' });
-  const retired = await models.GameMods.destroy({ where: { id: req.params.id } });
-  if (!retired) return res.status(404).json({ message: 'El mod ya no está en el catálogo.' });
-  return res.sendStatus(204);
+  try {
+    const result = await db.transaction(async transaction => {
+      const mod = await models.GameMods.findByPk(req.params.id, { paranoid: false, transaction, lock: true });
+      if (!mod) return 404;
+      const publications = await models.GamePublications.findAll({ transaction, attributes: ['id', 'common_mods', 'season'] });
+      const read = value => typeof value === 'string' ? JSON.parse(value) : value;
+      const referenced = publications.some(publication => [
+        ...(read(publication.common_mods) ?? []), ...(read(publication.season)?.mods ?? []),
+      ].some(item => item.id === mod.id || (mod.object_key && item.objectKey === mod.object_key)));
+      if (referenced) return 409;
+      if (mod.object_key) {
+        if (mod.object_key !== gameModsPrefix + mod.id + '.jar') throw new Error('Clave del mod inválida.');
+        const client = createR2Client();
+        try {
+          await client.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: mod.object_key }), {
+            abortSignal: AbortSignal.timeout(15000),
+          });
+        } finally { client.destroy(); }
+      }
+      await mod.destroy({ force: true, transaction });
+      return 204;
+    });
+    if (result === 404) return res.status(404).json({ message: 'El mod ya no está en el catálogo.' });
+    if (result === 409) return res.status(409).json({ message: 'El mod pertenece a una publicación. Deshabilítalo, publica una revisión nueva y elimina las publicaciones anteriores que lo incluyen.' });
+    return res.sendStatus(204);
+  } catch (error) {
+    console.error('No se pudo eliminar el mod:', error.name);
+    return res.status(502).json({ message: 'No se pudo eliminar completamente el mod. Vuelve a intentarlo.' });
+  }
 }

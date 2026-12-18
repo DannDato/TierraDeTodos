@@ -1,9 +1,10 @@
+import yauzl from 'yauzl';
 import { UniqueConstraintError } from 'sequelize';
 import { db, models } from '../../../models/index.js';
 import { officialModDownload } from '../../../utils/officialModDownload.js';
 import { gameVisualProfiles } from '../../../models/gameVersions.model.js';
 import { getR2PublicUrl, latestGamePublication, publicationBackgroundKey } from '../../launcher/gameVersionsController.js';
-import { backgroundUploadLimit, getObjectKey, getObjectSize, getForge, resolveForgeUrl } from './gameVersionsController.js';
+import { backgroundUploadLimit, getGameAssetKey, getObjectSize, getForge, resolveForgeUrl } from './gameVersionsController.js';
 import { inspectForgeJar, checkForgeTarget, checkCommonDependencies, ModValidationError, modUploadLimit } from '../../../utils/forgeModMetadata.js';
 import { normalizeMinecraftServerAddress } from '../../../utils/minecraftServerAddress.js';
 
@@ -47,10 +48,63 @@ async function loadExistingModMetadata(mod) {
   }
 }
 
+async function inspectMenuZip(key) {
+  const sizeBytes = await getObjectSize(key);
+  if (sizeBytes < 22 || sizeBytes > 64 * 1024 ** 2) throw new Error('Tamaño inválido.');
+  const response = await fetch(getR2PublicUrl(key), { redirect: 'error', signal: AbortSignal.timeout(60_000) });
+  if (!response.ok || !response.body) throw new Error('ZIP no disponible.');
+  const chunks = [];
+  let received = 0;
+  for await (const chunk of response.body) {
+    received += chunk.length;
+    if (received > sizeBytes) throw new Error('ZIP inválido.');
+    chunks.push(chunk);
+  }
+  if (received !== sizeBytes) throw new Error('ZIP incompleto.');
+  const zip = await yauzl.fromBufferPromise(Buffer.concat(chunks), { lazyEntries: true, autoClose: false, strictFileNames: true });
+  const seen = new Set();
+  const files = new Set();
+  let extracted = 0;
+  try {
+    if (zip.entryCount > 4096) throw new Error('Demasiados archivos.');
+    for await (const entry of zip.eachEntry()) {
+      const name = entry.fileName.replace(/\/$/, '');
+      const directory = entry.fileName.endsWith('/');
+      const mode = (entry.externalFileAttributes >>> 16) & 0o170000;
+      if (seen.has(name.toLowerCase()) || name.split('/').some(part => !part || part === '.' || part === '..' || unsafeFilename.test(part) || /[. ]$/.test(part))
+          || ![0, 0o100000, 0o040000].includes(mode) || (entry.generalPurposeBitFlag & 1)
+          || !(directory && ['config', 'config/fancymenu'].includes(name) || name.startsWith('config/fancymenu/'))) throw new Error('Ruta inválida.');
+      extracted += entry.uncompressedSize;
+      if (extracted > 256 * 1024 ** 2) throw new Error('ZIP demasiado grande.');
+      seen.add(name.toLowerCase());
+      if (!directory) {
+        files.add(name);
+        if (name === 'config/fancymenu/customization/tdtl-main.txt' || name === 'config/fancymenu/customization/tdt-return-to-menu.txt') {
+          if (entry.uncompressedSize > 2 * 1024 ** 2) throw new Error('Layout demasiado grande.');
+          const chunks = [];
+          for await (const chunk of await zip.openReadStreamPromise(entry)) chunks.push(chunk);
+          const layout = Buffer.concat(chunks).toString('utf8');
+          const valid = name.endsWith('tdtl-main.txt')
+            ? /(?:instance_identifier\s*=\s*tdt_join|label\s*=\s*Entrar)(?:\r?\n|$)/.test(layout)
+            : /layout-meta\s*\{[^}]*\bidentifier\s*=/.test(layout);
+          if (!valid) throw new Error('Layout incompatible: ' + name);
+        }
+      }
+    }
+    for (const name of ['tdtl-main.txt', 'tdt-return-to-menu.txt']) {
+      if (!files.has('config/fancymenu/customization/' + name)) throw new Error('Falta ' + name);
+    }
+    return sizeBytes;
+  } finally {
+    zip.close();
+  }
+}
+
 function summarizePublication(item) {
   return {
     id: item.id,
     version: item.version,
+    createdAt: item.createdAt,
     profileIds: Object.fromEntries(gameVisualProfiles.map(profile => {
       const id = Number(item.profiles?.[profile]?.id);
       return [profile, Number.isSafeInteger(id) && id > 0 ? id : null];
@@ -58,25 +112,48 @@ function summarizePublication(item) {
     backgroundUrl: getR2PublicUrl(publicationBackgroundKey(item)),
     forgeUrl: item.settings?.forge?.game_url ?? null,
     serverAddress: item.settings?.serverAddress ?? null,
+    fancyMenuEnabled: item.settings?.fancyMenu?.enabled === true,
+    fancyMenuConfigUrl: getR2PublicUrl(item.settings?.fancyMenu?.objectKey),
   };
 }
 
 export async function listGamePublication(_req, res) {
   res.set('Cache-Control', 'private, no-store');
   const item = await latestGamePublication();
-  return res.json({ publication: item ? summarizePublication(item) : null });
+  const rows = await models.GamePublications.findAll({
+    attributes: ['id', 'version', 'createdAt'], order: [['createdAt', 'DESC'], ['id', 'DESC']],
+  });
+  return res.json({ publication: item ? summarizePublication(item) : null, history: rows });
 }
 
 export async function publishGameManifest(req, res) {
-  const { version, backgroundUrl, forgeUrl, serverAddress } = req.body ?? {};
+  const { version, backgroundUrl, forgeUrl, serverAddress, fancyMenuEnabled, fancyMenuConfigUrl } = req.body ?? {};
   if (typeof version !== 'string' || !versionPattern.test(version)) {
     return res.status(400).json({ message: 'Indica una versión con tres números, por ejemplo 4.0.0.' });
+  }
+  if (fancyMenuEnabled !== undefined && typeof fancyMenuEnabled !== 'boolean') {
+    return res.status(400).json({ message: 'Estado de FancyMenu inválido.' });
+  }
+  let menuConfig;
+  if (fancyMenuConfigUrl !== undefined) {
+    if (typeof fancyMenuConfigUrl !== 'string') return res.status(400).json({ message: 'URL de FancyMenu inválida.' });
+    const url = fancyMenuConfigUrl.trim();
+    const key = url ? getGameAssetKey(url, /\.zip$/i) : null;
+    if (url && (!key || !/^tdt-system\/gameVersions\/fancyMenu\/[a-f0-9-]{36}\.zip$/i.test(key))) {
+      return res.status(400).json({ message: 'Sube el ZIP de FancyMenu desde el formulario.' });
+    }
+    try {
+      menuConfig = key ? { objectKey: key, sizeBytes: await inspectMenuZip(key) } : {};
+      if (menuConfig.sizeBytes > 64 * 1024 ** 2 || (key && menuConfig.sizeBytes < 22)) throw new Error();
+    } catch {
+      return res.status(422).json({ message: 'El ZIP de FancyMenu debe incluir config/fancymenu/customization/tdtl-main.txt y tdt-return-to-menu.txt y pesar hasta 64 MiB.' });
+    }
   }
   let backgroundObjectKey;
   if (backgroundUrl !== undefined) {
     if (typeof backgroundUrl !== 'string') return res.status(400).json({ message: 'La URL del fondo debe ser texto.' });
     const url = backgroundUrl.trim();
-    backgroundObjectKey = url ? getObjectKey(url, /\.(png|jpe?g)$/i) : null;
+    backgroundObjectKey = url ? getGameAssetKey(url, /\.(png|jpe?g)$/i) : null;
     if (url && !backgroundObjectKey) {
       return res.status(400).json({ message: 'Usa una imagen PNG o JPG del R2 de Tierra de Todos.' });
     }
@@ -134,10 +211,20 @@ export async function publishGameManifest(req, res) {
       const visuals = Object.values(profiles);
       if (!visuals.length) throw new InvalidPublication('Crea al menos un perfil de rendimiento para publicar.');
 
-      const mods = await models.GameMods.findAll({
+      let mods = await models.GameMods.findAll({
         order: [['id', 'ASC']], limit: 1001, transaction, lock: true,
       });
       if (mods.length > 1000) throw new InvalidPublication('El manifiesto admite hasta 1,000 mods habilitados.');
+      const previous = await latestGamePublication(transaction);
+      const fancyMenu = {
+        ...(menuConfig ?? previous?.settings?.fancyMenu ?? {}),
+        enabled: fancyMenuEnabled ?? previous?.settings?.fancyMenu?.enabled ?? false,
+      };
+      const containsFancyMenu = mod => (checked.get(mod.id) ?? storedMetadata(mod))?.modules?.some(module => module.id === 'fancymenu');
+      if (fancyMenu.enabled && (!fancyMenu.objectKey || !mods.some(containsFancyMenu))) {
+        throw new InvalidPublication('Habilita FancyMenu en Mods y sube su ZIP de configuración.');
+      }
+      if (!fancyMenu.enabled) mods = mods.filter(mod => !containsFancyMenu(mod));
       const names = new Set();
       const commonMods = mods.map(mod => {
         const filename = mod.file_name;
@@ -154,7 +241,6 @@ export async function publishGameManifest(req, res) {
           ...(mod.source_url ? { sourceUrl: download } : { objectKey: mod.object_key }),
         };
       });
-      const previous = await latestGamePublication(transaction);
       const first = visuals[0];
       const commonForge = forge ?? previous?.settings?.forge ?? {
         game_version: first.game_version,
@@ -187,6 +273,7 @@ export async function publishGameManifest(req, res) {
           ? previous.settings.serverAddress
           : previous?.settings?.serverAddress ?? visuals.find(visual => visual.server_address)?.server_address ?? null,
         forge: commonForge,
+        fancyMenu,
       };
       return models.GamePublications.create({ version, profiles, common_mods: commonMods, settings }, { transaction });
     });
@@ -196,4 +283,21 @@ export async function publishGameManifest(req, res) {
     if (error instanceof UniqueConstraintError) return res.status(409).json({ message: 'Ese número de publicación ya existe.' });
     throw error;
   }
+}
+
+export async function deleteOldGamePublication(req, res) {
+  const id = req.params.id;
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+    return res.status(400).json({ message: 'Publicación inválida.' });
+  }
+  const result = await db.transaction(async transaction => {
+    const latest = await models.GamePublications.findOne({
+      attributes: ['id'], order: [['createdAt', 'DESC'], ['id', 'DESC']], transaction, lock: true,
+    });
+    if (latest?.id === id) return 409;
+    return await models.GamePublications.destroy({ where: { id }, transaction }) ? 204 : 404;
+  });
+  if (result === 409) return res.status(409).json({ message: 'La publicación vigente se conserva. Publica otra revisión para retirarla.' });
+  if (result === 404) return res.status(404).json({ message: 'La publicación ya no existe.' });
+  return res.sendStatus(204);
 }

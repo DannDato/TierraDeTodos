@@ -1,3 +1,4 @@
+import { normalizeSocialLinks, validSystemValue } from '../../utils/systemSettingValue.js';
 import os from 'os';
 import { Op, QueryTypes } from 'sequelize';
 import { db, models } from '../../models/index.js';
@@ -71,18 +72,23 @@ class SystemController {
 
 	getPublicSettings = async (req, res) => {
 		try {
-			const queryKeys = String(req.query?.keys || '')
+			const input = req.query?.keys;
+			if (input !== undefined && (typeof input !== 'string' || input.length > 1024 || !/^[a-zA-Z0-9._,\s-]+$/.test(input) || !input.trim())) {
+				return res.status(400).json({ message: 'Claves de configuración inválidas.' });
+			}
+			const queryKeys = String(input || '')
 				.split(',')
 				.map((key) => key.trim().toLowerCase())
 				.filter((key) => key.length > 0 && /^[a-z0-9._-]+$/.test(key));
 
 			const where = {
 				active: true,
-				visibility: 'public'
+				visibility: 'public',
+				key: { [Op.ne]: 'features.auth' }
 			};
 
-			if (queryKeys.length > 0) {
-				where.key = { [Op.in]: queryKeys };
+			if (input !== undefined) {
+				where.key = { [Op.in]: queryKeys.filter(key => key !== 'features.auth') };
 			}
 
 			const settings = await models.system.findAll({
@@ -96,9 +102,9 @@ class SystemController {
 				if (['json', 'array'].includes(item.valueType) && typeof value === 'string') {
 					try { value = JSON.parse(value); } catch { /* conserva el valor original */ }
 				}
-				acc[item.key] = value;
+				acc[item.key] = item.key === 'links.social' ? normalizeSocialLinks(value, false) : value;
 				return acc;
-			}, {});
+			}, Object.create(null));
 
 			const normalizedSettings = settings.map((item) => ({
 				...item.toJSON(),
@@ -148,31 +154,34 @@ class SystemController {
 				return res.status(400).json({ message: 'No se recibieron configuraciones para actualizar.' });
 			}
 
-			const normalizedUpdates = updates.reduce((acc, setting) => {
-				const key = String(setting?.key || '').trim().toLowerCase();
-				if (!key) return acc;
-				acc.set(key, setting);
-				return acc;
-			}, new Map());
-
-			const keys = Array.from(normalizedUpdates.keys());
-			if (keys.length > 0) {
-				const rows = await models.system.findAll({
-					where: {
-						key: { [Op.in]: keys },
-						editable: true
-					}
-				});
-
-				await Promise.all(rows.map(async (row) => {
-					const update = normalizedUpdates.get(String(row.key || '').toLowerCase());
-					if (!update) return;
-
-					if ('value' in update) row.value = update.value;
-					if ('active' in update) row.active = Boolean(update.active);
-					await row.save();
-				}));
+			const normalizedUpdates = new Map();
+			for (const setting of updates) {
+				const key = typeof setting?.key === 'string' ? setting.key.trim().toLowerCase() : '';
+				if (!key || key.length > 120 || !/^[a-z0-9._-]+$/.test(key) ||
+					('active' in setting && typeof setting.active !== 'boolean')) {
+					return res.status(400).json({ message: 'Configuración inválida.' });
+				}
+				normalizedUpdates.set(key, setting);
 			}
+			const outcome = await db.transaction(async transaction => {
+				const rows = await models.system.findAll({
+					where: { key: { [Op.in]: [...normalizedUpdates.keys()] } }, transaction, lock: true,
+				});
+				if (rows.length !== normalizedUpdates.size || rows.some(row => !row.editable)) return 403;
+				for (const row of rows) {
+					const update = normalizedUpdates.get(row.key.toLowerCase());
+					if ('value' in update && !validSystemValue(row.key, row.valueType, update.value)) return 400;
+				}
+				for (const row of rows) {
+					const update = normalizedUpdates.get(row.key.toLowerCase());
+					if ('value' in update) row.value = row.key === 'links.social' ? normalizeSocialLinks(update.value) : update.value;
+					if ('active' in update) row.active = update.active;
+					await row.save({ transaction });
+				}
+				return 200;
+			});
+			if (outcome === 403) return res.status(403).json({ message: 'Hay configuraciones protegidas o inexistentes.' });
+			if (outcome === 400) return res.status(400).json({ message: 'Los valores de configuración son inválidos.' });
 
 			await req.logAction({
 				accion: 'Configuracion del sistema actualizada',

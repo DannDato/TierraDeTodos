@@ -164,7 +164,7 @@ class AdminReportsController {
       }
 
       const ticketId = Number(req.params.id);
-      if (!ticketId) return res.status(400).json({ message: 'ID invÃ¡lido' });
+      if (!Number.isSafeInteger(ticketId) || ticketId < 1) return res.status(400).json({ message: 'ID invÃ¡lido' });
 
       const ticket = await models.tickets.findOne({
         where: { id: ticketId },
